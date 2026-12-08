@@ -19,15 +19,15 @@ For local development, the Node.js server in this repository exposes the same AP
 
 ## Search sources
 
-- PubMed — NCBI E-utilities.
-- Europe PMC — Europe PMC REST API.
-- OpenAlex — OpenAlex Works API.
-- Crossref — Crossref REST API.
-- MDPI — Crossref records with MDPI's DOI prefix; these are also returned under MDPI when selected.
-- Semantic Scholar — Academic Graph paper search. An optional `SEMANTIC_SCHOLAR_API_KEY` can be set to raise service limits.
-- arXiv — arXiv Atom API, including preprints.
-- OpenAIRE — Graph API v4 search across publications and other research outputs.
-- ScienceDirect — requires an authorized Elsevier API key and suitable entitlement. Set `ELSEVIER_API_KEY` before starting; an API key alone may not grant access.
+- PubMed: NCBI E-utilities.
+- Europe PMC: Europe PMC REST API.
+- OpenAlex: OpenAlex Works API.
+- Crossref: Crossref REST API.
+- MDPI: Crossref records with MDPI's DOI prefix; these are also returned under MDPI when selected.
+- Semantic Scholar: Academic Graph paper search. An optional `SEMANTIC_SCHOLAR_API_KEY` can be set to raise service limits.
+- arXiv: arXiv Atom API, including preprints.
+- OpenAIRE: Graph API v4 search across publications and other research outputs.
+- ScienceDirect: requires an authorized Elsevier API key and suitable entitlement. Set `ELSEVIER_API_KEY` before starting; an API key alone may not grant access.
 
 Select any combination of sources and publication years. Each selected source returns up to 100 records per search, so the total depends on source coverage and duplicates. DOI matches are combined into one row. The table supports 50, 100, or 500 rows per page; the CSV download exports all search results, or every selected row across pages.
 
