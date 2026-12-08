@@ -142,7 +142,7 @@ async function searchOpenAire(q, from, to) {
 const safeArticleUrl = value => {
   try { const u = new URL(value); return u.protocol === 'https:' && !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/i.test(u.hostname) && !u.username && !u.password ? u : null; } catch { return null; }
 };
-async function findPublicEmail(value) {
+async function findPublicEmail(value, doi = '') {
   let current = safeArticleUrl(value);
   if (!current) throw new Error('Only public HTTPS article pages can be checked.');
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -161,9 +161,23 @@ async function findPublicEmail(value) {
     for (const m of html.matchAll(/<email\b[^>]*>([^<]+)<\/email>/gi)) candidates.add(m[1]);
     for (const m of html.matchAll(/(?:aria-label|title|data-email|data-value)=["']([^"']+)["']/gi)) if (/@/.test(m[1])) candidates.add(m[1]);
     for (const m of html.matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)) candidates.add(m[0]);
-    const emails = [...candidates].map(x => x.replace(/^mailto:/i,'').trim()).filter(x => /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(x));
+    for (const m of html.matchAll(/data-cfemail=["']([0-9a-f]+)["']/gi)) { const hex=m[1], key=parseInt(hex.slice(0,2),16); let email=''; for(let i=2;i<hex.length;i+=2) email+=String.fromCharCode(parseInt(hex.slice(i,i+2),16)^key); candidates.add(email); }
+    const emails = [...candidates].map(x => x.replace(/^mailto:/i,'').trim()).filter(x => /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(x) && !/(sentry|tracking|analytics|telemetry|noreply|no-reply|bounce|mailer-daemon|mailgun|sendgrid|amazonses)/i.test(x.split('@').pop()));
     const focused = emails.find(email => { const i = html.toLowerCase().indexOf(email.toLowerCase()); const area = html.slice(Math.max(0,i-700), i+700); return /correspond|author|email|e-mail/i.test(area); });
-    return { email: focused || emails[0] || '', page: current.href };
+    let usable = focused && emails.includes(focused) ? [focused] : emails;
+    if (!usable.length && /^10\.\d{4,9}\/\S+$/i.test(doi)) {
+      try {
+        const lookup = new URL('https://www.ebi.ac.uk/europepmc/webservices/rest/search');
+        lookup.search = new URLSearchParams({ query: `DOI:${doi}`, format: 'json', pageSize: '1', resultType: 'lite' }).toString();
+        const pmcid = (await getJSON(lookup)).resultList?.result?.[0]?.pmcid;
+        if (pmcid) {
+          const xmlUrl = `https://www.ebi.ac.uk/europepmc/webservices/rest/${encodeURIComponent(pmcid)}/fullTextXML`;
+          const xml = await (await withTimeout(xmlUrl, { headers: { Accept: 'application/xml,text/xml' } })).text();
+          usable = [...xml.matchAll(/<(?:email|emailAddress)\b[^>]*>([\s\S]*?)<\/(?:email|emailAddress)>/gi)].map(m => m[1].replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').trim()).filter(x => /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(x) && !/(sentry|tracking|analytics|telemetry|noreply|no-reply|bounce|mailer-daemon|mailgun|sendgrid|amazonses)/i.test(x.split('@').pop()));
+        }
+      } catch {}
+    }
+    return { email: [...new Set(usable.map(x => x.toLowerCase()))].join('; '), page: current.href };
   }
   throw new Error('Could not open the article page.');
 }
@@ -243,7 +257,7 @@ const server = http.createServer(async (request, response) => {
   }
   if (url.pathname === '/api/email' && request.method === 'GET') {
     try {
-      const result = await findPublicEmail(url.searchParams.get('url') || '');
+      const result = await findPublicEmail(url.searchParams.get('url') || '', url.searchParams.get('doi') || '');
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(result));
     } catch (error) { response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); response.end(JSON.stringify({ error: error.message })); }
     return;
