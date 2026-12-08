@@ -112,21 +112,35 @@ function public_https_url(string $value) {
 }
 function email_candidates(string $source) {
     $source=html_entity_decode($source,ENT_QUOTES|ENT_HTML5,'UTF-8');
-    $scannable=$source;
-    if(preg_match('~<front\b[^>]*>(.*?)</front>~is',$source,$front))$scannable=$front[1];
-    $candidates=[];
-    if(preg_match_all('~data-cfemail=["\']([0-9a-f]+)["\']~i',$scannable,$cfmatches))foreach($cfmatches[1] as $hex){$key=hexdec(substr($hex,0,2));$decoded='';for($j=2;$j<strlen($hex);$j+=2)$decoded.=chr(hexdec(substr($hex,$j,2)));$candidates[]=$decoded;}
-    if(preg_match_all('~mailto:([^"\'\s<>?]+)~i',$scannable,$mailto))foreach($mailto[1] as $email)$candidates[]=$email;
-    $scannable=preg_replace('/\s*(?:\[at\]|\(at\)|\s+at\s+)\s*/i','@',$scannable);
-    $scannable=preg_replace('/\s*(?:\[dot\]|\(dot\)|\s+dot\s+)\s*/i','.',$scannable);
-    if(preg_match_all('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i',$scannable,$found))$candidates=array_merge($candidates,$found[0]);
-    $emails=[];
-    foreach($candidates as $candidate){
-        $candidate=trim(preg_replace('/^mailto:/i','',$candidate));
-        if(preg_match_all('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i',$candidate,$found))
-            foreach($found[0] as $email)if(usable_author_email($email))$emails[strtolower($email)]=$email;
+    $source=preg_replace_callback('~\\\\u([0-9a-f]{4})~i',function($m){return html_entity_decode('&#x'.$m[1].';',ENT_QUOTES|ENT_HTML5,'UTF-8');},$source);
+    $source=preg_replace_callback('~\\\\x([0-9a-f]{2})~i',function($m){return chr(hexdec($m[1]));},$source);
+    $segments=[$source];
+    if(preg_match('~<front\b[^>]*>(.*?)</front>~is',$source,$front))array_unshift($segments,$front[1]);
+    foreach($segments as $scannable){
+        $candidates=[];
+        if(preg_match_all("~data-cfemail=[\"']([0-9a-f]+)[\"']~i",$scannable,$cfmatches)){
+            foreach($cfmatches[1] as $hex){
+                $key=hexdec(substr($hex,0,2));$decoded='';
+                for($j=2;$j<strlen($hex);$j+=2)$decoded.=chr(hexdec(substr($hex,$j,2))^$key);
+                $candidates[]=$decoded;
+            }
+        }
+        if(preg_match_all("~(?:mailto:|(?:data-)?(?:author[-_])?email\\s*=\\s*[\"'])((?:[^\"'\\s<>?]+))~i",$scannable,$found))$candidates=array_merge($candidates,$found[1]);
+        $plain=strip_tags($scannable);
+        foreach([$scannable,$plain] as $text){
+            $text=preg_replace('/\\s*(?:\\[at\\]|\\(at\\)|\\{at\\}|\\s+at\\s+)\\s*/i','@',$text);
+            $text=preg_replace('/\\s*(?:\\[dot\\]|\\(dot\\)|\\{dot\\}|\\s+dot\\s+)\\s*/i','.',$text);
+            if(preg_match_all('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i',$text,$matches))$candidates=array_merge($candidates,$matches[0]);
+        }
+        $emails=[];
+        foreach($candidates as $candidate){
+            $candidate=rawurldecode(trim(preg_replace('/^mailto:/i','',$candidate)));
+            if(preg_match_all('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i',$candidate,$matches))
+                foreach($matches[0] as $email)if(usable_author_email($email))$emails[strtolower($email)]=$email;
+        }
+        if($emails)return array_values($emails);
     }
-    return array_values($emails);
+    return [];
 }
 function email_json(string $url) {
     $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>2,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>6,CURLOPT_HTTPHEADER=>['Accept: application/json','User-Agent: Chitragupt/1.0 (public author contact lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);if($body===false||$status<200||$status>=300)return []; $json=json_decode($body,true);return is_array($json)?$json:[];
