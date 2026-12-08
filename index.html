@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#f4f7fc" />
-  <title>Chitragupt — Research search</title>
+  <title>Chitragupt | Research search</title>
   <style>
     :root{--ink:#17231e;--muted:#738078;--line:#e5e9e5;--paper:#fff;--canvas:#f7f8f6;--green:#286b4f;--green-dark:#1e523d;--green-pale:#eaf3ee;--amber:#a36b22;--shadow:0 8px 26px rgba(20,39,29,.045)}
     *{box-sizing:border-box}html{min-width:320px;background:var(--canvas)}body{margin:0;color:var(--ink);font:14px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.012em}button,input{font:inherit}button{cursor:pointer}.shell{max-width:1512px;min-height:100vh;margin:auto;display:grid;grid-template-columns:236px minmax(0,1fr);background:var(--canvas)}
@@ -79,8 +79,29 @@
     if(continueBatch){if(!searchConfig||!hasMore)return;config=searchConfig}
     else{config={q:query.value.trim(),from:+document.getElementById('yearFrom').value,to:+document.getElementById('yearTo').value,sources:selectedSources()};if(!config.q){document.getElementById('resultsMeta').textContent='Enter a keyword to search the selected sources.';return}if(config.from>config.to){document.getElementById('resultsMeta').textContent='The start year must be earlier than or equal to the end year.';return}if(!config.sources.length){document.getElementById('resultsMeta').textContent='Select at least one source.';return}searchConfig=config;lastQuery=config.q;batchOffsets={};hasMore=false;seenKeys.clear();allResults=[];selectedRows.clear();document.getElementById('nextBatchPrompt').hidden=true}
     setBusy(true);const nextButton=document.getElementById('continueBatch');nextButton.disabled=true;document.getElementById('resultsMeta').textContent=continueBatch?'Searching the next batch…':'Searching selected sources…';if(!allResults.length){document.getElementById('emptyState').hidden=false;document.getElementById('emptyState').innerHTML='<strong>Searching…</strong>Results will appear here.'}
-    try{const params=new URLSearchParams({q:config.q,from:config.from,to:config.to,sources:config.sources.join(','),offsets:JSON.stringify(batchOffsets)});const response=await fetch('/api/search?'+params);const data=await response.json();if(!response.ok)throw new Error(data.error||'Search failed.');batchOffsets=data.offsets||batchOffsets;hasMore=Boolean(data.hasMore);for(const r of data.records||[]){const key=stableKey(r);if(seenKeys.has(key))continue;seenKeys.add(key);r._key=key;r.emailChecked=Boolean(r.email);allResults.push(r)}
-      const sort=document.getElementById('sortSelect').value;if(sort==='newest')allResults.sort((a,b)=>(b.year||0)-(a.year||0));if(sort==='oldest')allResults.sort((a,b)=>(a.year||0)-(b.year||0));if(sort==='title')allResults.sort((a,b)=>(a.title||'').localeCompare(b.title||''));page=1;render();document.getElementById('resultsMeta').textContent=config.from+'–'+config.to+' · '+allResults.length.toLocaleString()+' unique results';document.querySelector('.count-note').textContent=(data.sources||[]).map(s=>s.name+': '+s.count).join(' · ')||'No source results';const prompt=document.getElementById('nextBatchPrompt');if(hasMore){prompt.hidden=false;document.getElementById('batchDetail').textContent=data.remainingEstimate>0?'About '+Number(data.remainingEstimate).toLocaleString()+' source records remain across the selected resources. Cross-source duplicates are removed as you continue.':'More source records may be available. Cross-source duplicates are removed as you continue.'}else prompt.hidden=true;if(!allResults.length)document.getElementById('emptyState').innerHTML=data.notices&&data.notices.length?'<strong>Some sources could not be reached</strong>'+esc(data.notices.join(' · ')):'<strong>No articles found</strong>Try another keyword or a wider year range.'
+    try{
+      const limit=Math.max(1,Math.floor(500/config.sources.length));
+      const outcomes=[];const sourceQueue=[...config.sources];
+      const fetchWorker=async()=>{while(sourceQueue.length){const source=sourceQueue.shift();
+        const params=new URLSearchParams({q:config.q,from:config.from,to:config.to,sources:source,limit:String(limit),offsets:JSON.stringify(batchOffsets)});
+        try{
+          const response=await fetch('/api/search?'+params,{signal:AbortSignal.timeout(75000)});
+          const body=await response.text();let data;
+          try{data=JSON.parse(body)}catch{throw new Error(body.trim()?`Search service returned an invalid response (HTTP ${response.status}).`:`Search service returned an empty response (HTTP ${response.status}).`)}
+          if(!response.ok)throw new Error(data.error||`Search failed (HTTP ${response.status}).`);
+          outcomes.push({source,data});
+        }catch(error){outcomes.push({source,error})}
+      }};
+      await Promise.all(Array.from({length:Math.min(4,sourceQueue.length)},fetchWorker));
+      const notices=[],sourceCounts=[],incoming=[];let remainingEstimate=0;hasMore=false;
+      for(const outcome of outcomes){
+        if(outcome.error){notices.push(outcome.source+': '+outcome.error.message);continue}
+        const data=outcome.data;Object.assign(batchOffsets,data.offsets||{});hasMore=hasMore||Boolean(data.hasMore);remainingEstimate+=Number(data.remainingEstimate)||0;
+        sourceCounts.push(...(data.sources||[]));notices.push(...(data.notices||[]));incoming.push(...(data.records||[]));
+      }
+      const known=new Map(allResults.map(r=>[r._key,r]));
+      for(const r of incoming){const key=stableKey(r),prior=known.get(key);if(prior){const names=[...new Set((prior.source+' · '+r.source).split(' · ').map(x=>x.trim()).filter(Boolean))];prior.source=names.join(' · ');for(const field of ['email','authors','journal','url','year'])if((!prior[field]||!prior[field].length)&&r[field])prior[field]=r[field];continue}if(seenKeys.has(key))continue;seenKeys.add(key);r._key=key;r.emailChecked=Boolean(r.email);allResults.push(r);known.set(key,r)}
+      const sort=document.getElementById('sortSelect').value;if(sort==='newest')allResults.sort((a,b)=>(b.year||0)-(a.year||0));if(sort==='oldest')allResults.sort((a,b)=>(a.year||0)-(b.year||0));if(sort==='title')allResults.sort((a,b)=>(a.title||'').localeCompare(b.title||''));page=1;render();document.getElementById('resultsMeta').textContent=config.from+' to '+config.to+' · '+allResults.length.toLocaleString()+' unique results'+(notices.length?' · Some sources need attention':'');document.querySelector('.count-note').textContent=[...sourceCounts.map(s=>s.name+': '+s.count),...notices].join(' · ')||'No source results';const prompt=document.getElementById('nextBatchPrompt');if(hasMore){prompt.hidden=false;document.getElementById('batchDetail').textContent=remainingEstimate>0?'About '+remainingEstimate.toLocaleString()+' source records remain across the selected resources. Cross-source duplicates are removed as you continue.':'More source records may be available. Cross-source duplicates are removed as you continue.'}else prompt.hidden=true;if(!allResults.length)document.getElementById('emptyState').innerHTML=notices.length?'<strong>Some sources could not be reached</strong>'+esc(notices.join(' · ')):'<strong>No articles found</strong>Try another keyword or a wider year range.'
     }catch(error){if(!continueBatch){allResults=[];render();document.getElementById('emptyState').hidden=false;document.getElementById('emptyState').innerHTML='<strong>Could not reach the search service</strong>'+esc(error.message)}document.getElementById('resultsMeta').textContent='Search could not be completed.'}finally{setBusy(false);nextButton.disabled=false}
   }
   const yearOptions=Array.from({length:250},(_,i)=>2026-i);for(const id of ['yearFrom','yearTo'])document.getElementById(id).innerHTML=yearOptions.map(y=>`<option value="${y}">${y}</option>`).join('');document.getElementById('yearFrom').value='2000';document.getElementById('yearTo').value='2026';
