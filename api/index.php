@@ -164,7 +164,7 @@ function datacite_search(string $q,int $from,int $to,int $offset=0,int $limit=10
 }
 function zenodo_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS;$page=max(1,intdiv($offset,25)+1);$size=max(1,min(25,$limit));$data=request_json(query_url('https://zenodo.org/api/records/',['q'=>$q,'type'=>'Publication','page'=>$page,'size'=>$size,'sort'=>'mostrecent']));$hits=$data['hits']??[];$rows=$hits['hits']??[];$total=$hits['total']['value']??$hits['total']??count($rows);$SOURCE_TOTALS['Zenodo']=(int)$total;$out=[];
-    foreach($rows as $row){$x=$row['metadata']??[];$year=year_of($x['publication_date']??$x['imprint']['date']??'');if($year&&($year<$from||$year>$to))continue;$people=[];foreach(($x['creators']??[]) as $person)$people[]=$person['name']??'';$doi=$x['doi']??'';$out[]=record($x['title']??'',$people,'Zenodo',$year,$x['journal_title']??$x['journal']['title']??'',$doi,$row['links']['html']??$x['url']??'');}
+    foreach($rows as $row){$x=$row['metadata']??[];$year=y_of($x['publication_date']??$x['imprint']['date']??'');if($year&&($year<$from||$year>$to))continue;$people=[];foreach(($x['creators']??[]) as $person)$people[]=$person['name']??'';$doi=$x['doi']??'';$out[]=record($x['title']??'',$people,'Zenodo',$year,$x['journal_title']??$x['journal']['title']??'',$doi,$row['links']['html']??$x['url']??'');}
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function plos_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
