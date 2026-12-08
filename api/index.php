@@ -8,7 +8,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 
-function answer(array $data, int $status = 200): never {
+function answer(array $data, int $status = 200): void {
     http_response_code($status); echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); exit;
 }
 function request_json(string $url, array $headers = []): array {
@@ -31,7 +31,7 @@ function usable_author_email(string $email): bool {
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return false;
     $domain = strtolower(substr(strrchr($email, '@') ?: '', 1));
     foreach (['sentry','tracking','analytics','telemetry','noreply','no-reply','bounce','mailer-daemon','mailgun','sendgrid','amazonses'] as $marker) {
-        if (str_contains($domain, $marker)) return false;
+        if (strpos($domain, $marker) !== false) return false;
     }
     return true;
 }
@@ -95,7 +95,7 @@ function public_https_url(string $value): ?string {
 function article_email(string $value,string $doi=''): array {
     $current=public_https_url($value);if(!$current)throw new RuntimeException('Only public HTTPS article pages can be checked.');
     for($i=0;$i<4;$i++){$current=public_https_url($current);if(!$current)throw new RuntimeException('Article page redirected outside public HTTPS.');$location='';$ch=curl_init($current);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>12,CURLOPT_TIMEOUT=>18,CURLOPT_MAXFILESIZE=>1500000,CURLOPT_USERAGENT=>'Chitragupt/1.0 (article metadata lookup)',CURLOPT_HTTPHEADER=>['Accept: text/html,application/xhtml+xml'],CURLOPT_HEADERFUNCTION=>function($curl,$header)use(&$location){if(stripos($header,'Location:')===0)$location=trim(substr($header,9));return strlen($header);}]);$html=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$type=(string)curl_getinfo($ch,CURLINFO_CONTENT_TYPE);$err=curl_error($ch);curl_close($ch);
-        if(in_array($status,[301,302,303,307,308],true)){if(!$location)throw new RuntimeException('Article page redirect had no destination.');if(str_starts_with($location,'//'))$location='https:'.$location;elseif(!preg_match('~^https://~i',$location)){$parts=parse_url($current);$origin='https://'.$parts['host'].(isset($parts['port'])?':'.$parts['port']:'');$location=$origin.(str_starts_with($location,'/')?$location:rtrim(dirname($parts['path']??'/'),'/').'/'.$location);}$current=$location;continue;}if($html===false)throw new RuntimeException('Could not open article page: '.$err);if($status<200||$status>=300)throw new RuntimeException('Article page returned HTTP '.$status.'.');if(!str_contains(strtolower($type),'text/html')&&!str_contains(strtolower($type),'application/xhtml+xml'))throw new RuntimeException('The article link did not return an HTML page.');
+        if(in_array($status,[301,302,303,307,308],true)){if(!$location)throw new RuntimeException('Article page redirect had no destination.');if(substr($location,0,2)==='//')$location='https:'.$location;elseif(!preg_match('~^https://~i',$location)){$parts=parse_url($current);$origin='https://'.$parts['host'].(isset($parts['port'])?':'.$parts['port']:'');$location=$origin.(substr($location,0,1)==='/'?$location:rtrim(dirname($parts['path']??'/'),'/').'/'.$location);}$current=$location;continue;}if($html===false)throw new RuntimeException('Could not open article page: '.$err);if($status<200||$status>=300)throw new RuntimeException('Article page returned HTTP '.$status.'.');$contentType=strtolower($type);if(strpos($contentType,'text/html')===false&&strpos($contentType,'application/xhtml+xml')===false)throw new RuntimeException('The article link did not return an HTML page.');
         $source=html_entity_decode($html,ENT_QUOTES|ENT_HTML5,'UTF-8');$candidates=[];
         // Decode Cloudflare's source-hidden email links before scanning the HTML.
         if(preg_match_all('~data-cfemail=["\']([0-9a-f]+)["\']~i',$source,$cfmatches))foreach($cfmatches[1] as $hex){$key=hexdec(substr($hex,0,2));$decoded='';for($j=2;$j<strlen($hex);$j+=2)$decoded.=chr(hexdec(substr($hex,$j,2))^$key);$candidates[]=$decoded;}
@@ -115,7 +115,7 @@ if($endpoint==='search'){
     $selected=array_filter(explode(',',(string)($_GET['sources']??'PubMed,Europe PMC,OpenAlex,Crossref,MDPI')));if($q===''||$from>$to)answer(['error'=>$q===''?'Enter a search keyword.':'The start year must be before the end year.'],400);
     $offsets=json_decode((string)($_GET['offsets']??'{}'),true);if(!is_array($offsets))$offsets=[];$jobs=[];foreach(['PubMed'=>'pubmed','Europe PMC'=>'europe','OpenAlex'=>'openalex','Semantic Scholar'=>'semantic','arXiv'=>'arxiv','OpenAIRE'=>'openaire'] as $name=>$fn)if(in_array($name,$selected,true))$jobs[$name]=$fn;
     if(in_array('Crossref',$selected,true))$jobs['Crossref']='crossref';if(in_array('MDPI',$selected,true))$jobs['MDPI']='mdpi';$SOURCE_TOTALS=[];$groups=[];$counts=[];$notices=[];$starts=[];$nextOffsets=[];$batchLimit=max(1,min(500,(int)($_GET['limit']??500)));$perSourceLimit=min($batchLimit,max(1,intdiv($batchLimit,max(1,count($jobs)))));
-    foreach($jobs as $name=>$fn){$starts[$name]=max(0,(int)($offsets[$name]??0));try{$items=match($fn){'pubmed'=>pubmed($q,$from,$to,$starts[$name],$perSourceLimit),'europe'=>europe_pmc($q,$from,$to,$starts[$name],$perSourceLimit),'openalex'=>openalex($q,$from,$to,$starts[$name],$perSourceLimit),'crossref'=>crossref($q,$from,$to,$starts[$name],$perSourceLimit),'mdpi'=>crossref($q,$from,$to,$starts[$name],$perSourceLimit,true),'semantic'=>semanticscholar($q,$from,$to,$starts[$name],$perSourceLimit),'arxiv'=>arxiv($q,$from,$to,$starts[$name],$perSourceLimit),'openaire'=>openaire($q,$from,$to,$starts[$name],$perSourceLimit)};
+    foreach($jobs as $name=>$fn){$starts[$name]=max(0,(int)($offsets[$name]??0));try{switch($fn){case 'pubmed':$items=pubmed($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'europe':$items=europe_pmc($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'openalex':$items=openalex($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'crossref':$items=crossref($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'mdpi':$items=crossref($q,$from,$to,$starts[$name],$perSourceLimit,true);break;case 'semantic':$items=semanticscholar($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'arxiv':$items=arxiv($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'openaire':$items=openaire($q,$from,$to,$starts[$name],$perSourceLimit);break;default:throw new RuntimeException('Unsupported source.');}
         if($name==='MDPI')foreach($items as &$item)$item['source']='MDPI';unset($item);
         $groups[$name]=$items;$counts[]=['name'=>$name==='MDPI'?'MDPI via Crossref':$name,'count'=>count($items)];$nextOffsets[$name]=$starts[$name]+count($items);}
       catch(Throwable $e){$groups[$name]=[];$nextOffsets[$name]=$starts[$name];$notices[]="$name: ".$e->getMessage();$counts[]=['name'=>$name,'count'=>0];}}
