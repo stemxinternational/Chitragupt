@@ -105,7 +105,7 @@ function arxiv(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     if(preg_match('~<opensearch:totalResults>(\d+)</opensearch:totalResults>~',$xml,$tm))$SOURCE_TOTALS['arXiv']=(int)$tm[1];$out=[];preg_match_all('~<entry>(.*?)</entry>~s',$xml,$entries);foreach($entries[1]??[] as $entry){$get=function(string $tag)use($entry){if(preg_match('~<'.$tag.'(?:\s[^>]*)?>(.*?)</'.$tag.'>~s',$entry,$m))return html_entity_decode(strip_tags($m[1]),ENT_QUOTES|ENT_XML1,'UTF-8');return '';};$people=[];preg_match_all('~<author>\s*<name>(.*?)</name>\s*</author>~s',$entry,$am);foreach($am[1]??[] as $n)$people[]=html_entity_decode($n,ENT_QUOTES|ENT_XML1,'UTF-8');$out[]=record(preg_replace('/\s+/',' ',$get('title')),$people,'arXiv',$get('published'),'arXiv preprint','',$get('id'));}return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function public_https_url(string $value) {
-    $p=parse_url($value);if(!$p||strtolower($p['scheme']??'')!=='https'||empty($p['host'])||isset($p['user'])||isset($p['pass']))return null;$host=strtolower($p['host']);
+    $p=parse_url($value);if(!$p||!in_array(strtolower($p['scheme']??''),['https','http'],true)||empty($p['host'])||isset($p['user'])||isset($p['pass']))return null;if(strtolower($p['scheme'])==='http')$value='https://'.substr($value,7);$host=strtolower($p['host']);
     if(filter_var($host,FILTER_VALIDATE_IP)){if(!filter_var($host,FILTER_VALIDATE_IP,FILTER_FLAG_NO_PRIV_RANGE|FILTER_FLAG_NO_RES_RANGE))return null;}
     else{$ips=gethostbynamel($host)?:[];if(!$ips)return null;foreach($ips as $ip)if(!filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_NO_PRIV_RANGE|FILTER_FLAG_NO_RES_RANGE))return null;}
     return $value;
@@ -181,7 +181,7 @@ function open_fulltext_emails(string $doi) {
 function article_email(string $value,string $doi='') {
     $emails=$doi?open_fulltext_emails($doi):[];
     if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$value];
-    $current=public_https_url($value);if(!$current)throw new RuntimeException('Only public HTTPS article pages can be checked.');
+    $current=public_https_url($value);if(!$current)return ['email'=>'','page'=>$value,'message'=>'The article link could not be checked.'];
     for($i=0;$i<5;$i++){
         $current=public_https_url($current);if(!$current)break;
         $location='';$ch=curl_init($current);
@@ -190,7 +190,7 @@ function article_email(string $value,string $doi='') {
         if(in_array($status,[301,302,303,307,308],true)){
             if(!$location)break;
             if(substr($location,0,2)==='//')$location='https:'.$location;
-            elseif(!preg_match('~^https://~i',$location)){$parts=parse_url($current);$origin='https://'.$parts['host'].(isset($parts['port'])?':'.$parts['port']:'');$location=$origin.(substr($location,0,1)==='/'?$location:rtrim(dirname($parts['path']??'/'),'/').'/'.$location);}
+            elseif(preg_match('~^http://~i',$location))$location=preg_replace('~^http://~i','https://',$location,1);elseif(!preg_match('~^https://~i',$location)){$parts=parse_url($current);$origin='https://'.$parts['host'].(isset($parts['port'])?':'.$parts['port']:'');$location=$origin.(substr($location,0,1)==='/'?$location:rtrim(dirname($parts['path']??'/'),'/').'/'.$location);}
             $current=$location;continue;
         }
         if($source===false){$lastError='Could not open article page: '.$err;break;}
@@ -200,7 +200,7 @@ function article_email(string $value,string $doi='') {
             $path=parse_url($current,PHP_URL_PATH)?:'';
             if(preg_match('~^https://(?:www\.)?mdpi\.com(/[^?#]+)$~i',$current,$mdpi)&&substr($path,-4)!=='/xml'){
                 $xmlUrl='https://www.mdpi.com'.$mdpi[1].'/xml';
-                $xml=request_text($xmlUrl);if(preg_match('/automated check to ensure you are not a robot|verify (?:that )?you are not a robot|captcha challenge/i',$xml))return ['email'=>'','page'=>$current,'error'=>'The publisher requires a verification check, so this article could not be checked automatically.'];$emails=email_candidates($xml);
+                try{$xml=request_text($xmlUrl);}catch(Throwable $ignored){$xml='';}if(preg_match('/automated check to ensure you are not a robot|verify (?:that )you are not a robot|captcha challenge/i',$xml))return ['email'=>'','page'=>$current,'error'=>'The publisher requires a verification check, so this article could not be checked automatically.'];$emails=email_candidates($xml);
             }
         }
         if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$current];
@@ -226,6 +226,6 @@ if($endpoint==='search'){
     foreach($records as &$recordData)unset($recordData['countries']);unset($recordData);
     answer(['records'=>$records,'total'=>count($records),'sources'=>$counts,'notices'=>$notices,'offsets'=>$nextOffsets,'hasMore'=>$hasMore,'remainingEstimate'=>$remaining]);
 }
-if($endpoint==='email'){try{$doi=trim((string)($_GET['doi']??''));$doi=preg_replace('~^https?://(?:dx\.)?doi\.org/~i','',$doi);answer(article_email((string)($_GET['url']??''),$doi));}catch(Throwable $e){answer(['error'=>$e->getMessage()],400);}}
+if($endpoint==='email'){try{$doi=trim((string)($_GET['doi']??''));$doi=preg_replace('~^https?://(?:dx\.)?doi\.org/~i','',$doi);answer(article_email((string)($_GET['url']??''),$doi));}catch(Throwable $e){$message=$e->getMessage();$status=preg_match('/timed? out|could not resolve|could not connect|connection.*failed|cURL error|HTTP (?:408|425|429|5[0-9]{2})/i',$message)?503:400;answer(['error'=>$message],$status);}}
 answer(['error'=>'Unknown API endpoint.'],404);
 
