@@ -143,6 +143,9 @@ function open_fulltext_emails(string $doi) {
             $xml=email_text('https://www.ebi.ac.uk/europepmc/webservices/rest/'.$pmcid.'/fullTextXML');
             $emails=email_candidates($xml);
             if($emails)return $emails;
+            $pmcHtml=email_text('https://pmc.ncbi.nlm.nih.gov/articles/'.$pmcid.'/');
+            $emails=email_candidates($pmcHtml);
+            if($emails)return $emails;
         }
         if($pmid){
             $xml=email_text(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi',['db'=>'pubmed','id'=>$pmid,'retmode'=>'xml']));
