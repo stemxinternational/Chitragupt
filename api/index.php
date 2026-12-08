@@ -105,6 +105,7 @@ function article_email(string $value,string $doi='') {
         if(!$emails){if(!$doi&&preg_match('~<meta[^>]+name=["\']citation_doi["\'][^>]+content=["\']([^"\']+)["\']~i',$source,$dm))$doi=$dm[1];if($doi&&preg_match('~^10\.\d{4,9}/[^\s<>"\']+$~i',$doi)){try{$found=request_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>'DOI:'.$doi,'format'=>'json','pageSize'=>1,'resultType'=>'lite']));$pmcid=$found['resultList']['result'][0]['pmcid']??'';if($pmcid){$xml=request_text('https://www.ebi.ac.uk/europepmc/webservices/rest/'.$pmcid.'/fullTextXML');$xml=html_entity_decode($xml,ENT_QUOTES|ENT_XML1,'UTF-8');preg_match_all('~<(?:email|emailAddress)\b[^>]*>(.*?)</(?:email|emailAddress)>~is',$xml,$xm);foreach($xm[1]??[] as $candidate){$candidate=trim(strip_tags($candidate));if(filter_var($candidate,FILTER_VALIDATE_EMAIL)&&!preg_match('~(^|\.)((self-hosted-)?sentry|tracking|analytics|noreply|no-reply)(\.|$)~i',substr(strrchr($candidate,'@')?:'@',1)))$emails[strtolower($candidate)]=$candidate;}}}catch(Throwable $ignored){}}
         $emails=array_filter($emails,'usable_author_email');
         return ['email'=>implode('; ',array_slice(array_values($emails),0,5)),'page'=>$current];}
+    }
     throw new RuntimeException('Article page redirected too many times.');
 }
 
