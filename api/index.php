@@ -25,7 +25,7 @@ function request_json(string $url, array $headers = []) {
     return $json;
 }
 function request_text(string $url) {
-    $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>3,CURLOPT_CONNECTTIMEOUT=>12,CURLOPT_TIMEOUT=>25,CURLOPT_HTTPHEADER=>['Accept: application/xml,text/xml','User-Agent: Chitragupt/1.0 (public article metadata lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$error=curl_error($ch);curl_close($ch);if($body===false)throw new RuntimeException('Could not retrieve open article metadata: '.$error);if($status<200||$status>=300)throw new RuntimeException('Open article metadata returned HTTP '.$status.'.');return (string)$body;
+    $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>3,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,CURLOPT_HTTPHEADER=>['Accept: application/xml,text/xml','User-Agent: Chitragupt/1.0 (public article metadata lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$error=curl_error($ch);curl_close($ch);if($body===false)throw new RuntimeException('Could not retrieve open article metadata: '.$error);if($status<200||$status>=300)throw new RuntimeException('Open article metadata returned HTTP '.$status.'.');return (string)$body;
 }
 function usable_author_email(string $email) {
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return false;
@@ -138,7 +138,6 @@ function article_email(string $value,string $doi='') {
     $emails=$doi?open_fulltext_emails($doi):[];
     if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$value];
     $current=public_https_url($value);if(!$current)throw new RuntimeException('Only public HTTPS article pages can be checked.');
-    $lastError='';
     for($i=0;$i<5;$i++){
         $current=public_https_url($current);if(!$current)break;
         $location='';$ch=curl_init($current);
@@ -163,7 +162,6 @@ function article_email(string $value,string $doi='') {
         if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$current];
         break;
     }
-    if($doi){$emails=open_fulltext_emails($doi);if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$current];}
     return ['email'=>'','page'=>$current,'message'=>'No public author email was found in the article page or available open full text.'];
 }
 
