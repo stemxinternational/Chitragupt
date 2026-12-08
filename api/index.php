@@ -55,7 +55,7 @@ function pubmed(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function europe_pmc(string $q,int $from,int $to,int $offset=0,int $limit=100) {
-    global $SOURCE_TOTALS; $d=request_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>"($q) AND FIRST_PDATE:[$from-01-01 TO $to-12-31]",'format'=>'json','page'=>intdiv($offset,$limit)+1,'pageSize'=>$limit,'resultType'=>'lite']));$SOURCE_TOTALS['Europe PMC']=(int)($d['hitCount']??0);$out=[];
+    global $SOURCE_TOTALS; $d=email_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>"($q) AND FIRST_PDATE:[$from-01-01 TO $to-12-31]",'format'=>'json','page'=>intdiv($offset,$limit)+1,'pageSize'=>$limit,'resultType'=>'lite']));$SOURCE_TOTALS['Europe PMC']=(int)($d['hitCount']??0);$out=[];
     foreach(($d['resultList']['result']??[]) as $x){$aa=$x['authorList']['author']??[];if(!is_array($aa))$aa=[];$people=array_map(function($a){return isset($a['fullName'])?$a['fullName']:trim((isset($a['firstName'])?$a['firstName']:'').' '.(isset($a['lastName'])?$a['lastName']:''));}, $aa);if(!$people&&!empty($x['authorString']))$people=preg_split('/\s*,\s*/',$x['authorString']);
         $url=!empty($x['pmid'])?'https://europepmc.org/article/MED/'.$x['pmid']:(!empty($x['pmcid'])?'https://europepmc.org/article/PMC/'.$x['pmcid']:'');
         $out[]=record($x['title']??'',$people,'Europe PMC',$x['firstPublicationDate']??$x['pubYear']??'',$x['journalTitle']??'',$x['doi']??'',$url);}
@@ -110,18 +110,24 @@ function email_candidates(string $source) {
     }
     return array_values($emails);
 }
+function email_json(string $url) {
+    $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>2,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>6,CURLOPT_HTTPHEADER=>['Accept: application/json','User-Agent: Chitragupt/1.0 (public author contact lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);if($body===false||$status<200||$status>=300)return []; $json=json_decode($body,true);return is_array($json)?$json:[];
+}
+function email_text(string $url) {
+    $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>2,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,CURLOPT_HTTPHEADER=>['Accept: application/xml,text/xml','User-Agent: Chitragupt/1.0 (public author contact lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);return $body!==false&&$status>=200&&$status<300?(string)$body:'';
+}
 function open_fulltext_emails(string $doi) {
     if(!preg_match('~^10\.\d{4,9}/[^\s<>"\']+$~i',$doi))return [];
     try {
         $result=request_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>'DOI:'.$doi,'format'=>'json','pageSize'=>1,'resultType'=>'lite']));
         $article=$result['resultList']['result'][0]??[];$pmcid=$article['pmcid']??'';$pmid=$article['pmid']??'';
         if($pmcid){
-            $xml=request_text('https://www.ebi.ac.uk/europepmc/webservices/rest/'.$pmcid.'/fullTextXML');
+            $xml=email_text('https://www.ebi.ac.uk/europepmc/webservices/rest/'.$pmcid.'/fullTextXML');
             $emails=email_candidates($xml);
             if($emails)return $emails;
         }
         if($pmid){
-            $xml=request_text(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi',['db'=>'pubmed','id'=>$pmid,'retmode'=>'xml']));
+            $xml=email_text(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi',['db'=>'pubmed','id'=>$pmid,'retmode'=>'xml']));
             $emails=email_candidates($xml);
             if($emails)return $emails;
         }
@@ -136,7 +142,7 @@ function article_email(string $value,string $doi='') {
     for($i=0;$i<5;$i++){
         $current=public_https_url($current);if(!$current)break;
         $location='';$ch=curl_init($current);
-        curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>15,CURLOPT_MAXFILESIZE=>2000000,CURLOPT_USERAGENT=>'Chitragupt/1.0 (public author contact lookup)',CURLOPT_HTTPHEADER=>['Accept: text/html,application/xhtml+xml,application/xml,text/xml'],CURLOPT_HEADERFUNCTION=>function($curl,$header)use(&$location){if(stripos($header,'Location:')===0)$location=trim(substr($header,9));return strlen($header);}]);
+        curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>8,CURLOPT_MAXFILESIZE=>2000000,CURLOPT_USERAGENT=>'Chitragupt/1.0 (public author contact lookup)',CURLOPT_HTTPHEADER=>['Accept: text/html,application/xhtml+xml,application/xml,text/xml'],CURLOPT_HEADERFUNCTION=>function($curl,$header)use(&$location){if(stripos($header,'Location:')===0)$location=trim(substr($header,9));return strlen($header);}]);
         $source=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$err=curl_error($ch);curl_close($ch);
         if(in_array($status,[301,302,303,307,308],true)){
             if(!$location)break;
