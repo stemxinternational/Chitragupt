@@ -211,6 +211,6 @@ if($endpoint==='search'){
     $records=array_values(array_map(function($r){$r['source']=implode(' · ',$r['sourceList']);unset($r['sourceList']);return $r;},$merged));usort($records,function($a,$b){return ($b['year']??0)<=>($a['year']??0);});$remaining=0;$hasMore=false;foreach($jobs as $name=>$fn){$total=(int)($SOURCE_TOTALS[$name]??0);$remaining+=max(0,$total-(int)($nextOffsets[$name]??0));if($total>(int)($nextOffsets[$name]??0))$hasMore=true;}
     answer(['records'=>$records,'total'=>count($records),'sources'=>$counts,'notices'=>$notices,'offsets'=>$nextOffsets,'hasMore'=>$hasMore,'remainingEstimate'=>$remaining]);
 }
-if($endpoint==='email'){try{answer(article_email((string)($_GET['url']??''),(string)($_GET['doi']??'')));}catch(Throwable $e){answer(['error'=>$e->getMessage()],400);}}
+if($endpoint==='email'){try{$doi=trim((string)($_GET['doi']??''));$doi=preg_replace('~^https?://(?:dx\.)?doi\.org/~i','',$doi);answer(article_email((string)($_GET['url']??''),$doi));}catch(Throwable $e){answer(['error'=>$e->getMessage()],400);}}
 answer(['error'=>'Unknown API endpoint.'],404);
 
