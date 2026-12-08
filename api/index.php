@@ -200,7 +200,7 @@ function article_email(string $value,string $doi='') {
             $path=parse_url($current,PHP_URL_PATH)?:'';
             if(preg_match('~^https://(?:www\.)?mdpi\.com(/[^?#]+)$~i',$current,$mdpi)&&substr($path,-4)!=='/xml'){
                 $xmlUrl='https://www.mdpi.com'.$mdpi[1].'/xml';
-                $xml=request_text($xmlUrl);$emails=email_candidates($xml);
+                $xml=request_text($xmlUrl);if(preg_match('/automated check to ensure you are not a robot|verify (?:that )?you are not a robot|captcha challenge/i',$xml))return ['email'=>'','page'=>$current,'error'=>'The publisher requires a verification check, so this article could not be checked automatically.'];$emails=email_candidates($xml);
             }
         }
         if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$current];
