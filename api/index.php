@@ -226,6 +226,6 @@ if($endpoint==='search'){
     foreach($records as &$recordData)unset($recordData['countries']);unset($recordData);
     answer(['records'=>$records,'total'=>count($records),'sources'=>$counts,'notices'=>$notices,'offsets'=>$nextOffsets,'hasMore'=>$hasMore,'remainingEstimate'=>$remaining]);
 }
-if($endpoint==='email'){try{$doi=trim((string)($_GET['doi']??''));$doi=preg_replace('~^https?://(?:dx\.)?doi\.org/~i','',$doi);answer(article_email((string)($_GET['url']??''),$doi));}catch(Throwable $e){$message=$e->getMessage();$status=preg_match('/timed? out|could not resolve|could not connect|connection.*failed|cURL error|HTTP (?:408|425|429|5[0-9]{2})/i',$message)?503:400;answer(['error'=>$message],$status);}}
+if($endpoint==='email'){try{$doi=trim((string)($_GET['doi']??''));$doi=preg_replace('~^https?://(?:dx\.)?doi\.org/~i','',$doi);answer(article_email((string)($_GET['url']??''),$doi));}catch(Throwable $e){$message=$e->getMessage();$status=preg_match('/timed? out|could not resolve|could not connect|could not retrieve|connection.*failed|cURL error|HTTP (?:408|425|429|5[0-9]{2})/i',$message)?503:400;answer(['error'=>$message],$status);}}
 answer(['error'=>'Unknown API endpoint.'],404);
 
