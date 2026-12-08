@@ -139,12 +139,21 @@ function open_fulltext_emails(string $doi) {
     try {
         $result=email_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>'DOI:'.$doi,'format'=>'json','pageSize'=>1,'resultType'=>'lite']));
         $article=$result['resultList']['result'][0]??[];$pmcid=$article['pmcid']??'';$pmid=$article['pmid']??'';
+        if(!$pmid){
+            $search=email_json(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi',['db'=>'pubmed','term'=>$doi.'[AID]','retmax'=>1,'retmode'=>'json']));
+            $pmid=$search['esearchresult']['idlist'][0]??'';
+        }
+        if($pmid&&!$pmcid){
+            $summary=email_json(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi',['db'=>'pubmed','id'=>$pmid,'retmode'=>'json']));
+            foreach(($summary['result'][$pmid]['articleids']??[]) as $identifier)if(strtolower($identifier['idtype']??'')==='pmc'){$pmcid=$identifier['value']??'';break;}
+        }
         if($pmcid){
+            if(!preg_match('/^PMC/i',$pmcid))$pmcid='PMC'.$pmcid;
+            $page=email_text('https://pmc.ncbi.nlm.nih.gov/articles/'.$pmcid.'/');
+            $emails=email_candidates($page);
+            if($emails)return $emails;
             $xml=email_text('https://www.ebi.ac.uk/europepmc/webservices/rest/'.$pmcid.'/fullTextXML');
             $emails=email_candidates($xml);
-            if($emails)return $emails;
-            $pmcHtml=email_text('https://pmc.ncbi.nlm.nih.gov/articles/'.$pmcid.'/');
-            $emails=email_candidates($pmcHtml);
             if($emails)return $emails;
         }
         if($pmid){
