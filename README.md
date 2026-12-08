@@ -13,9 +13,9 @@ There are no package installs. Set `PORT` to use another local port.
 
 ## Hostinger deployment
 
-This is a Node.js web app because searches and article-page email checks run through the local server. In Hostinger, deploy it as a **Node.js Web App** from this repository, with the repository root as the app root and `npm start` as the start command. Choose a supported Node.js runtime (20, 22, or 24) and connect `chitragupt.stemxmedia.com` to that Node.js app. Hostinger's Git integration can redeploy the app on pushes to the connected branch.
+The live Hostinger site is configured as PHP/HTML. The browser page calls `/api/search`, `/api/config`, and `/api/email`; `.htaccess` routes these paths to `api/index.php`, which requests scholarly metadata server-side and returns JSON. Keep the Git deployment scoped to `chitragupt.stemxmedia.com`; do not change other domains. The PHP endpoint uses the existing hosting environment and does not require a database for one-off searches. A database can be added later for saved searches or shared history.
 
-Do not deploy this repository as a static HTML-only site: that would serve the page but leave `/api/search` and `/api/email` unavailable.
+For local development, the Node.js server in this repository exposes the same API routes. In Hostinger, the PHP router provides those routes on the existing PHP/HTML site.
 
 ## Search sources
 
