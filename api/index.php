@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, OPTIONS');
+header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
 header('Content-Type: application/json; charset=utf-8');
@@ -256,6 +256,21 @@ function article_email(string $value,string $doi='') {
 }
 
 $endpoint=$_GET['endpoint']??'';
+if($endpoint==='validate-emails'){
+    if($_SERVER['REQUEST_METHOD']!=='POST')answer(['error'=>'Use POST to check email addresses.'],405);
+    $raw=file_get_contents('php://input');if(strlen((string)$raw)>200000)answer(['error'=>'Request body is too large.'],413);
+    $payload=json_decode((string)$raw,true);$emails=$payload['emails']??null;if(!is_array($emails)||count($emails)>500)answer(['error'=>'Send an emails array with at most 500 addresses.'],400);
+    $domains=[];$results=[];
+    foreach($emails as $value){$email=trim((string)$value);if(strlen($email)>254||!filter_var($email,FILTER_VALIDATE_EMAIL)||str_contains($email,'..')){$results[]=['email'=>$email,'status'=>'invalid','reason'=>'Email format is not valid.'];continue;}$parts=explode('@',$email);$local=array_shift($parts);$domain=strtolower(implode('@',$parts));if(strlen($local)>64){$results[]=['email'=>$email,'status'=>'invalid','reason'=>'Email format is not valid.'];continue;}$domains[$domain]=true;$results[]=['email'=>$email,'status'=>'pending','reason'=>''];}
+    foreach(array_keys($domains) as $domain){if(!function_exists('dns_get_record')){$domainResult=['status'=>'unknown','reason'=>'DNS checks are unavailable on this server.'];}else{$mx=@dns_get_record($domain,DNS_MX);$dnsFailed=$mx===false;$mx=is_array($mx)?$mx:[];$nullMx=false;foreach($mx as $record)if(($record['target']??'')==='.')$nullMx=true;
+        if($nullMx)$domainResult=['status'=>'invalid','reason'=>'Domain explicitly does not accept email (null MX).'];
+        elseif($mx)$domainResult=['status'=>'valid','reason'=>'Mail exchanger (MX) record found.'];
+        elseif($dnsFailed)$domainResult=['status'=>'unknown','reason'=>'The DNS provider did not return a reliable result.'];
+        else{$a=@dns_get_record($domain,DNS_A|DNS_AAAA);if(is_array($a)&&$a)$domainResult=['status'=>'valid','reason'=>'No MX record, but the domain resolves and may accept implicit email.'];elseif($a===false)$domainResult=['status'=>'unknown','reason'=>'The DNS provider did not return a reliable result.'];else $domainResult=['status'=>'invalid','reason'=>'No MX or address records found for this domain.'];}}
+        foreach($results as &$result)if($result['status']==='pending'&&strtolower(substr(strrchr($result['email'],'@')?:'',1))===$domain)$result=array_merge($result,$domainResult);unset($result);
+    }
+    answer(['results'=>$results]);
+}
 if($endpoint==='config') answer(['scienceDirectEnabled'=>(bool)getenv('ELSEVIER_API_KEY'),'openAlexEnabled'=>(bool)getenv('OPENALEX_API_KEY'),'coreEnabled'=>(bool)getenv('CORE_API_KEY'),'plosEnabled'=>(bool)getenv('PLOS_API_KEY'),'unpaywallEnabled'=>(bool)getenv('UNPAYWALL_EMAIL')]);
 if($endpoint==='search'){
     $q=trim((string)($_GET['q']??''));$from=max(1777,min(2026,(int)($_GET['from']??2000)));$to=max(1777,min(2026,(int)($_GET['to']??2026)));
