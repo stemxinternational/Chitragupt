@@ -29,10 +29,14 @@ function request_text(string $url) {
 }
 function usable_author_email(string $email) {
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return false;
-    $domain = strtolower(substr(strrchr($email, '@') ?: '', 1));
+    $email=strtolower(trim($email));$parts=explode('@',$email);$local=$parts[0]??'';$domain=$parts[1]??'';
     foreach (['sentry','tracking','analytics','telemetry','noreply','no-reply','bounce','mailer-daemon','mailgun','sendgrid','amazonses'] as $marker) {
         if (strpos($domain, $marker) !== false) return false;
     }
+    if (preg_match('/\\.(?:gif|png|jpe?g|svg|webp|css|js)$/i',$domain)) return false;
+    if (in_array($domain,['example.com','example.org','example.net','mysite.com','test.com','yourdomain.com','domain.com'],true)) return false;
+    if (preg_match('/^(?:info|contact|support|admin|webmaster|privacy|press|editor|editorial|publisher|marketing|help|sales|submissions?|journalpermissions|permissions|copyright|rights|office|enquiries|subscriptions?|postmaster|mailerdaemon|noreply|no-reply)(?:[._+-].*)?$/i',$local)) return false;
+    if (preg_match('/^(?:john\\.doe|jane\\.doe|jo\\.smith|johnsmith|janedoe|test|example|user)\\d*$/i',$local)) return false;
     return true;
 }
 function country_name_from_code(string $code) {
