@@ -55,7 +55,7 @@ function pubmed(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function europe_pmc(string $q,int $from,int $to,int $offset=0,int $limit=100) {
-    global $SOURCE_TOTALS; $d=email_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>"($q) AND FIRST_PDATE:[$from-01-01 TO $to-12-31]",'format'=>'json','page'=>intdiv($offset,$limit)+1,'pageSize'=>$limit,'resultType'=>'lite']));$SOURCE_TOTALS['Europe PMC']=(int)($d['hitCount']??0);$out=[];
+    global $SOURCE_TOTALS; $d=request_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>"($q) AND FIRST_PDATE:[$from-01-01 TO $to-12-31]",'format'=>'json','page'=>intdiv($offset,$limit)+1,'pageSize'=>$limit,'resultType'=>'lite']));$SOURCE_TOTALS['Europe PMC']=(int)($d['hitCount']??0);$out=[];
     foreach(($d['resultList']['result']??[]) as $x){$aa=$x['authorList']['author']??[];if(!is_array($aa))$aa=[];$people=array_map(function($a){return isset($a['fullName'])?$a['fullName']:trim((isset($a['firstName'])?$a['firstName']:'').' '.(isset($a['lastName'])?$a['lastName']:''));}, $aa);if(!$people&&!empty($x['authorString']))$people=preg_split('/\s*,\s*/',$x['authorString']);
         $url=!empty($x['pmid'])?'https://europepmc.org/article/MED/'.$x['pmid']:(!empty($x['pmcid'])?'https://europepmc.org/article/PMC/'.$x['pmcid']:'');
         $out[]=record($x['title']??'',$people,'Europe PMC',$x['firstPublicationDate']??$x['pubYear']??'',$x['journalTitle']??'',$x['doi']??'',$url);}
@@ -119,7 +119,7 @@ function email_text(string $url) {
 function open_fulltext_emails(string $doi) {
     if(!preg_match('~^10\.\d{4,9}/[^\s<>"\']+$~i',$doi))return [];
     try {
-        $result=request_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>'DOI:'.$doi,'format'=>'json','pageSize'=>1,'resultType'=>'lite']));
+        $result=email_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>'DOI:'.$doi,'format'=>'json','pageSize'=>1,'resultType'=>'lite']));
         $article=$result['resultList']['result'][0]??[];$pmcid=$article['pmcid']??'';$pmid=$article['pmid']??'';
         if($pmcid){
             $xml=email_text('https://www.ebi.ac.uk/europepmc/webservices/rest/'.$pmcid.'/fullTextXML');
