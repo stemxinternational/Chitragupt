@@ -34,7 +34,7 @@ function usable_author_email(string $email) {
         if (strpos($domain, $marker) !== false) return false;
     }
     if (preg_match('/\\.(?:gif|png|jpe?g|svg|webp|css|js)$/i',$domain)) return false;
-    if (in_array($domain,['example.com','example.org','example.net','mysite.com','test.com','yourdomain.com','domain.com'],true)) return false;
+    if (in_array($domain,['example.com','example.org','example.net','mysite.com','test.com','yourdomain.com','domain.com','clinicaltrials.gov'],true)) return false;
     if (preg_match('/^(?:info|contact|support|admin|webmaster|privacy|press|editor|editorial|publisher|marketing|help|sales|submissions?|journalpermissions|permissions|copyright|rights|office|enquiries|subscriptions?|postmaster|mailerdaemon|noreply|no-reply)(?:[._+-].*)?$/i',$local)) return false;
     if (preg_match('/^(?:john\\.doe|jane\\.doe|jo\\.smith|johnsmith|janedoe|test|example|user)\\d*$/i',$local)) return false;
     return true;
