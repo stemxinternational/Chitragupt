@@ -7,6 +7,10 @@ const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
 const MAX_PER_SOURCE = 100;
 const ELSEVIER_KEY = process.env.ELSEVIER_API_KEY || '';
 const SEMANTIC_SCHOLAR_KEY = process.env.SEMANTIC_SCHOLAR_API_KEY || '';
+const OPENALEX_API_KEY = process.env.OPENALEX_API_KEY || '';
+const CORE_API_KEY = process.env.CORE_API_KEY || '';
+const PLOS_API_KEY = process.env.PLOS_API_KEY || '';
+const UNPAYWALL_EMAIL = process.env.UNPAYWALL_EMAIL || '';
 
 const cleanTitle = value => Array.isArray(value) ? value[0] || '' : String(value || '');
 const doiUrl = value => value ? `https://doi.org/${String(value).replace(/^https?:\/\/(dx\.)?doi\.org\//i, '')}` : '';
@@ -70,10 +74,11 @@ async function searchEuropePmc(q, from, to) {
 }
 
 async function searchOpenAlex(q, from, to) {
+  if (!OPENALEX_API_KEY) throw new Error('OpenAlex requires a free API key. Configure OPENALEX_API_KEY.');
   const url = new URL('https://api.openalex.org/works');
-  url.search = new URLSearchParams({ search: q, filter: `from_publication_date:${from}-01-01,to_publication_date:${to}-12-31`, per_page: String(MAX_PER_SOURCE), select: 'id,doi,title,publication_year,publication_date,authorships,primary_location' }).toString();
+  url.search = new URLSearchParams({ search: q, api_key: OPENALEX_API_KEY, filter: `from_publication_date:${from}-01-01,to_publication_date:${to}-12-31`, per_page: String(MAX_PER_SOURCE), select: 'id,doi,title,publication_year,authorships,primary_location,best_oa_location' }).toString();
   const rows = (await getJSON(url)).results || [];
-  return rows.map(item => formatRecord({ title: item.title, authors: item.authorships?.map(a => a.author?.display_name), source: 'OpenAlex', year: item.publication_year, journal: item.primary_location?.source?.display_name, doi: item.doi, url: item.doi || item.primary_location?.landing_page_url || item.id } )).filter(r => r.title);
+  return rows.map(item => formatRecord({ title: item.title, authors: item.authorships?.map(a => a.author?.display_name), source: 'OpenAlex', year: item.publication_year, journal: item.primary_location?.source?.display_name, doi: item.doi, url: item.doi || item.best_oa_location?.landing_page_url || item.best_oa_location?.pdf_url || item.primary_location?.landing_page_url || item.id })).filter(r => r.title);
 }
 
 async function searchCrossref(q, from, to, includeMdpi) {
@@ -138,6 +143,79 @@ async function searchOpenAire(q, from, to) {
     return formatRecord({ title: item.title?.value || item.title || item.mainTitle || '', authors: names, source: 'OpenAIRE', year: yearOf(item.date || item.publicationDate || item.year), journal: item.journal?.name || item.venue || item.publisher, doi, url: link });
   }).filter(r => r.title);
 }
+
+
+async function searchDoaj(q, from, to) {
+  const query = `(${q}) AND bibjson.year:[${from} TO ${to}]`;
+  const url = 'https://doaj.org/api/v4/search/articles/' + encodeURIComponent(query) + '?' + new URLSearchParams({ page: '1', pageSize: String(MAX_PER_SOURCE) });
+  const data = await getJSON(url);
+  return (data.results || []).map(row => {
+    const item = row.bibjson || row, doi = item.identifier?.find(x => String(x.type).toLowerCase() === 'doi')?.id || '';
+    const link = item.link?.find(x => /fulltext|html/i.test(x.type || ''))?.url || '';
+    return formatRecord({ title: item.title, authors: item.author?.map(x => x.name), source: 'DOAJ', year: item.year, journal: item.journal?.title, doi, url: link || doiUrl(doi) });
+  }).filter(x => x.title);
+}
+
+async function searchCore(q, from, to) {
+  if (!CORE_API_KEY) throw new Error('CORE requires an API key. Configure CORE_API_KEY.');
+  const url = new URL('https://api.core.ac.uk/v3/search/outputs');
+  url.search = new URLSearchParams({ q: `${q} AND yearPublished:[${from} TO ${to}]`, limit: String(Math.min(100, MAX_PER_SOURCE)), offset: '0' });
+  const data = await getJSON(url, { headers: { Authorization: `Bearer ${CORE_API_KEY}` } });
+  return (data.results || []).map(item => {
+    const authors = (item.authors || []).map(a => typeof a === 'string' ? a : a.name || a.fullName || '');
+    const doi = item.identifiers?.find(x => String(x.type).toLowerCase() === 'doi')?.identifier || item.doi || '';
+    return formatRecord({ title: item.title, authors, source: 'CORE', year: item.yearPublished || item.year, journal: item.journals?.[0]?.title || item.publisher, doi, url: item.downloadUrl || item.sourceFulltextUrls?.[0] || doiUrl(doi) });
+  }).filter(x => x.title);
+}
+
+async function searchDataCite(q, from, to) {
+  const url = new URL('https://api.datacite.org/dois');
+  url.search = new URLSearchParams({ query: `(${q}) AND publicationYear:[${from} TO ${to}]`, 'page[size]': String(Math.min(100, MAX_PER_SOURCE)), 'page[number]': '1' }).toString();
+  const data = await getJSON(url);
+  return (data.data || []).map(row => {
+    const item = row.attributes || {}, type = String(item.types?.resourceTypeGeneral || '');
+    if (type && !/journal.?article|preprint|conference.?paper|text/i.test(type)) return null;
+    const authors = (item.creators || []).map(a => a.name || [a.givenName, a.familyName].filter(Boolean).join(' '));
+    return formatRecord({ title: item.titles?.[0]?.title, authors, source: 'DataCite', year: item.publicationYear, journal: item.publisher, doi: row.id, url: item.url || doiUrl(row.id) });
+  }).filter(x => x?.title);
+}
+
+async function searchZenodo(q, from, to) {
+  const url = new URL('https://zenodo.org/api/records/');
+  url.search = new URLSearchParams({ q, type: 'Publication', page: '1', size: String(Math.min(25, MAX_PER_SOURCE)), sort: 'mostrecent' }).toString();
+  const data = await getJSON(url);
+  return (data.hits?.hits || []).map(row => {
+    const item = row.metadata || {}, year = yearOf(item.publication_date || item.imprint?.date);
+    if (year && (year < from || year > to)) return null;
+    const authors = (item.creators || []).map(a => a.name || '');
+    return formatRecord({ title: item.title, authors, source: 'Zenodo', year, journal: item.journal_title || item.journal?.title, doi: item.doi, url: row.links?.html || item.url || doiUrl(item.doi) });
+  }).filter(x => x?.title);
+}
+
+async function searchPlos(q, from, to) {
+  if (!PLOS_API_KEY) throw new Error('PLOS requires an API key. Configure PLOS_API_KEY.');
+  const url = new URL('https://api.plos.org/search');
+  const query = `(${q}) AND publication_date:[${from}-01-01T00:00:00Z TO ${to}-12-31T23:59:59Z]`;
+  url.search = new URLSearchParams({ q: query, fq: 'doc_type:full', fl: 'id,title_display,author_display,publication_date,journal', wt: 'json', rows: String(Math.min(100, MAX_PER_SOURCE)), start: '0', api_key: PLOS_API_KEY }).toString();
+  const data = await getJSON(url), docs = data.response?.docs || [];
+  return docs.map(item => {
+    const journal = item.journal || 'plosone';
+    const articleUrl = `https://journals.plos.org/${journal}/article?id=${encodeURIComponent(item.id || '')}`;
+    return formatRecord({ title: item.title_display, authors: item.author_display, source: 'PLOS', year: yearOf(item.publication_date), journal, doi: item.id, url: articleUrl });
+  }).filter(x => x.title);
+}
+
+async function searchPreprintServer(q, from, to, server) {
+  const name = server === 'medrxiv' ? 'medRxiv' : 'bioRxiv';
+  const url = new URL('https://api.crossref.org/works');
+  url.search = new URLSearchParams({ query: q, filter: `from-pub-date:${from}-01-01,until-pub-date:${to}-12-31,type:posted-content,prefix:10.1101`, rows: String(Math.min(100, MAX_PER_SOURCE)), offset: '0', select: 'DOI,title,author,published,container-title,publisher,URL' }).toString();
+  const rows = (await getJSON(url)).message?.items || [];
+  return rows.filter(item => String(item.URL || '').toLowerCase().includes(server + '.org') || String(item.publisher || '').toLowerCase().includes(server)).map(item => {
+    const date = item.published?.['date-parts']?.[0]?.[0];
+    return formatRecord({ title: item.title, authors: item.author, source: name, year: date, journal: item['container-title']?.[0] || name, doi: item.DOI, url: item.URL || `https://${server}.org/content/${item.DOI}` });
+  }).filter(x => x.title);
+}
+
 
 const safeArticleUrl = value => {
   try { const u = new URL(value); return u.protocol === 'https:' && !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/i.test(u.hostname) && !u.username && !u.password ? u : null; } catch { return null; }
@@ -214,6 +292,13 @@ async function runSearch(params) {
   if (selected.has('Semantic Scholar')) tasks.push({ name: 'Semantic Scholar', run: () => searchSemanticScholar(q, from, to) });
   if (selected.has('arXiv')) tasks.push({ name: 'arXiv', run: () => searchArxiv(q, from, to) });
   if (selected.has('OpenAIRE')) tasks.push({ name: 'OpenAIRE', run: () => searchOpenAire(q, from, to) });
+  if (selected.has('DOAJ')) tasks.push({ name: 'DOAJ', run: () => searchDoaj(q, from, to) });
+  if (selected.has('CORE')) tasks.push({ name: 'CORE', run: () => searchCore(q, from, to) });
+  if (selected.has('DataCite')) tasks.push({ name: 'DataCite', run: () => searchDataCite(q, from, to) });
+  if (selected.has('Zenodo')) tasks.push({ name: 'Zenodo', run: () => searchZenodo(q, from, to) });
+  if (selected.has('PLOS')) tasks.push({ name: 'PLOS', run: () => searchPlos(q, from, to) });
+  if (selected.has('bioRxiv')) tasks.push({ name: 'bioRxiv', run: () => searchPreprintServer(q, from, to, 'biorxiv') });
+  if (selected.has('medRxiv')) tasks.push({ name: 'medRxiv', run: () => searchPreprintServer(q, from, to, 'medrxiv') });
   const done = await Promise.all(tasks.map(async task => {
     try { const records = await task.run(); return { name: task.name, records, count: records.length }; }
     catch (error) { return { name: task.name, records: [], count: 0, error: `${task.name}: ${error.message}` }; }
@@ -241,7 +326,7 @@ const server = http.createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${HOST}:${PORT}`);
   if (url.pathname === '/api/config') {
     response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    response.end(JSON.stringify({ scienceDirectEnabled: Boolean(ELSEVIER_KEY) }));
+    response.end(JSON.stringify({ scienceDirectEnabled: Boolean(ELSEVIER_KEY), openAlexEnabled: Boolean(OPENALEX_API_KEY), coreEnabled: Boolean(CORE_API_KEY), plosEnabled: Boolean(PLOS_API_KEY), unpaywallEnabled: Boolean(UNPAYWALL_EMAIL) }));
     return;
   }
   if (url.pathname === '/api/search') {
