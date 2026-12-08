@@ -13,7 +13,9 @@ There are no package installs. Set `PORT` to use another local port.
 
 ## Hostinger deployment
 
-The live Hostinger site is configured as PHP/HTML. The browser page calls `/api/search`, `/api/config`, and `/api/email`; `.htaccess` routes these paths to `api/index.php`, which requests scholarly metadata server-side and returns JSON. Keep the Git deployment scoped to `chitragupt.stemxmedia.com`; do not change other domains. The PHP endpoint uses the existing hosting environment and does not require a database for one-off searches. A database can be added later for saved searches or shared history.
+The live Hostinger site is configured as PHP/HTML. The browser page calls `/api/search`, `/api/config`, `/api/email`, and `/api/validate-emails`; `.htaccess` routes these paths to `api/index.php`, which requests scholarly metadata server-side and returns JSON. Keep the Git deployment scoped to `chitragupt.stemxmedia.com`; do not change other domains. The PHP endpoint uses the existing hosting environment and does not require a database for one-off searches. A database can be added later for saved searches or shared history.
+
+The Email checker accepts CSV and TSV files (up to 5 MB and 10,000 contact rows). It reads the uploaded file in the browser, detects an Email/e-mail column or infers one from sample rows, and shows the original row data grouped by result status. The checker can match addresses against the browser's imported hard-bounce list and export the result as CSV. The built-in `/api/validate-emails` endpoint accepts up to 500 email addresses per POST and checks address format plus MX/A/AAAA DNS records. A found mail domain does not prove that a specific mailbox exists or can receive mail; this endpoint does not perform mailbox-level SMTP verification and does not integrate a verification vendor.
 
 For local development, the Node.js server in this repository exposes the same API routes. In Hostinger, the PHP router provides those routes on the existing PHP/HTML site.
 
