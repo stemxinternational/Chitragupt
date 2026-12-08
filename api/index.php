@@ -80,7 +80,7 @@ function europe_pmc(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function openalex(string $q,int $from,int $to,int $offset=0,int $limit=100) {
-    global $SOURCE_TOTALS; $out=[];$chunk=min(100,$limit);for($skip=0;$skip<$limit;$skip+=$chunk){$d=request_json(query_url('https://api.openalex.org/works',['search'=>$q,'filter'=>"from_publication_date:$from-01-01,to_publication_date:$to-12-31",'page'=>intdiv($offset+$skip,$chunk)+1,'per_page'=>$chunk,'select'=>'id,doi,title,publication_year,authorships,primary_location']));$SOURCE_TOTALS['OpenAlex']=(int)($d['meta']['count']??0);foreach(($d['results']??[]) as $x){$people=[];$countryCodes=[];foreach(($x['authorships']??[]) as $a){$people[]=$a['author']['display_name']??'';foreach(($a['institutions']??[]) as $institution)if(!empty($institution['country_code']))$countryCodes[]=$institution['country_code'];foreach(($a['countries']??[]) as $code)$countryCodes[]=$code;}$loc=$x['primary_location']['landing_page_url']??$x['id']??'';$r=record($x['title']??'',$people,'OpenAlex',$x['publication_year']??null,$x['primary_location']['source']['display_name']??'',$x['doi']??'',$x['doi']??$loc);$r['countries']=countries_from_codes($countryCodes);$out[]=$r;}if(count($d['results']??[])<$chunk)break;}
+    global $SOURCE_TOTALS; $key=getenv('OPENALEX_API_KEY');if(!$key)throw new RuntimeException('OpenAlex requires a free API key. Configure OPENALEX_API_KEY.');$out=[];$chunk=min(100,$limit);for($skip=0;$skip<$limit;$skip+=$chunk){$d=request_json(query_url('https://api.openalex.org/works',['search'=>$q,'api_key'=>$key,'filter'=>"from_publication_date:$from-01-01,to_publication_date:$to-12-31",'page'=>intdiv($offset+$skip,$chunk)+1,'per_page'=>$chunk,'select'=>'id,doi,title,publication_year,authorships,primary_location,best_oa_location']));$SOURCE_TOTALS['OpenAlex']=(int)($d['meta']['count']??0);foreach(($d['results']??[]) as $x){$people=[];$countryCodes=[];foreach(($x['authorships']??[]) as $a){$people[]=$a['author']['display_name']??'';foreach(($a['institutions']??[]) as $institution)if(!empty($institution['country_code']))$countryCodes[]=$institution['country_code'];foreach(($a['countries']??[]) as $code)$countryCodes[]=$code;}$loc=$x['best_oa_location']['landing_page_url']??$x['best_oa_location']['pdf_url']??$x['primary_location']['landing_page_url']??$x['id']??'';$r=record($x['title']??'',$people,'OpenAlex',$x['publication_year']??null,$x['primary_location']['source']['display_name']??'',$x['doi']??'',$x['doi']??$loc);$r['countries']=countries_from_codes($countryCodes);$out[]=$r;}if(count($d['results']??[])<$chunk)break;}
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function crossref(string $q,int $from,int $to,int $offset=0,int $limit=100,bool $mdpiOnly=false) {
@@ -142,11 +142,53 @@ function email_candidates(string $source) {
     }
     return [];
 }
+function biorxiv_search(string $q,int $from,int $to,int $offset=0,int $limit=100,string $server='biorxiv') {
+    global $SOURCE_TOTALS;$name=$server==='medrxiv'?'medRxiv':'bioRxiv';$filter="from-pub-date:$from-01-01,until-pub-date:$to-12-31,type:posted-content,prefix:10.1101";$url=query_url('https://api.crossref.org/works',['query'=>$q,'filter'=>$filter,'offset'=>$offset,'rows'=>min(100,$limit),'select'=>'DOI,title,author,published,container-title,publisher,URL,type']);$data=request_json($url);$message=$data['message']??[];$SOURCE_TOTALS[$name]=(int)($message['total-results']??0);$out=[];
+    foreach(($message['items']??[]) as $item){$doi=$item['DOI']??'';$link=strtolower((string)($item['URL']??''));$publisher=strtolower((string)($item['publisher']??''));$match=strpos($link,$server.'.org')!==false||strpos($publisher,$server)!==false;if(!$match)continue;$year=$item['published']['date-parts'][0][0]??null;$articleUrl=$item['URL']??('https://'.$server.'.org/content/'.$doi);$out[]=record($item['title']??'', $item['author']??[],$name,$year,$item['container-title'][0]??$name,$doi,$articleUrl);}
+    return array_values(array_filter($out,function($r){return $r['title']!=='';}));
+}
+function doaj_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
+    global $SOURCE_TOTALS;$page=max(1,intdiv($offset,max(1,min(100,$limit)))+1);$pageSize=max(1,min(100,$limit));$term=$q.' AND bibjson.year:['.$from.' TO '.$to.']';$data=request_json('https://doaj.org/api/v4/search/articles/'.rawurlencode($term).'?'.http_build_query(['page'=>$page,'pageSize'=>$pageSize],'','&',PHP_QUERY_RFC3986));$rows=$data['results']??[];$SOURCE_TOTALS['DOAJ']=(int)($data['total']??$data['count']??count($rows));$out=[];
+    foreach($rows as $item){$x=$item['bibjson']??$item;$ids=$x['identifier']??[];if(!is_array($ids))$ids=[];$doi='';foreach($ids as $id)if(strtolower($id['type']??'')==='doi'){$doi=$id['id']??'';break;}$people=[];foreach(($x['author']??[]) as $person)$people[]=$person['name']??'';$links=$x['link']??[];$url='';foreach($links as $link)if(in_array(strtolower($link['type']??''),['fulltext','full text','fulltext_pdf','html'],true)){$url=$link['url']??'';if($url)break;}$journal=$x['journal']??[];$out[]=record($x['title']??'',$people,'DOAJ',$x['year']??null,$journal['title']??'',$doi,$url?:($doi?'https://doi.org/'.$doi:''));}
+    return array_values(array_filter($out,function($r){return $r['title']!=='';}));
+}
+function core_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
+    global $SOURCE_TOTALS;$key=getenv('CORE_API_KEY');if(!$key)throw new RuntimeException('CORE requires an API key. Configure CORE_API_KEY.');$url=query_url('https://api.core.ac.uk/v3/search/outputs',['q'=>$q.' AND yearPublished:['.$from.' TO '.$to.']','limit'=>max(1,min(100,$limit)),'offset'=>$offset]);$data=request_json($url,['Authorization: Bearer '.$key]);$rows=$data['results']??[];$SOURCE_TOTALS['CORE']=(int)($data['totalHits']??$data['total']??count($rows));$out=[];
+    foreach($rows as $x){$people=[];foreach(($x['authors']??[]) as $person)$people[]=is_string($person)?$person:($person['name']??$person['fullName']??'');$doi='';foreach(($x['identifiers']??[]) as $id)if(strtolower($id['type']??'')==='doi'){$doi=$id['identifier']??'';break;}$doi=$doi?:($x['doi']??'');$email=implode('; ',email_candidates((string)($x['fullText']??'')));$out[]=record($x['title']??'',$people,'CORE',$x['yearPublished']??$x['year']??null,$x['journals'][0]['title']??$x['publisher']??'',$doi,$x['downloadUrl']??$x['sourceFulltextUrls'][0]??$x['doi']??'');$out[count($out)-1]['email']=$email;}
+    return array_values(array_filter($out,function($r){return $r['title']!=='';}));
+}
+function datacite_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
+    global $SOURCE_TOTALS;$page=max(1,intdiv($offset,max(1,min(100,$limit)))+1);$pageSize=max(1,min(100,$limit));$query='('.$q.') AND publicationYear:['.$from.' TO '.$to.']';$url=query_url('https://api.datacite.org/dois',['query'=>$query,'page[size]'=>$pageSize,'page[number]'=>$page]);$data=request_json($url);$rows=$data['data']??[];$SOURCE_TOTALS['DataCite']=(int)($data['meta']['total']??count($rows));$out=[];
+    foreach($rows as $row){$x=$row['attributes']??[];$type=strtolower($x['types']['resourceTypeGeneral']??'');if($type&&!preg_match('/journal.?article|preprint|conference.?paper|text/',$type))continue;$people=[];foreach(($x['creators']??[]) as $person)$people[]=$person['name']??trim(($person['givenName']??'').' '.($person['familyName']??''));$out[]=record($x['titles'][0]['title']??'',$people,'DataCite',$x['publicationYear']??null,$x['publisher']??'',$row['id']??'',$x['url']??'');}
+    return array_values(array_filter($out,function($r){return $r['title']!=='';}));
+}
+function zenodo_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
+    global $SOURCE_TOTALS;$page=max(1,intdiv($offset,25)+1);$size=max(1,min(25,$limit));$data=request_json(query_url('https://zenodo.org/api/records/',['q'=>$q,'type'=>'Publication','page'=>$page,'size'=>$size,'sort'=>'mostrecent']));$hits=$data['hits']??[];$rows=$hits['hits']??[];$total=$hits['total']['value']??$hits['total']??count($rows);$SOURCE_TOTALS['Zenodo']=(int)$total;$out=[];
+    foreach($rows as $row){$x=$row['metadata']??[];$year=year_of($x['publication_date']??$x['imprint']['date']??'');if($year&&($year<$from||$year>$to))continue;$people=[];foreach(($x['creators']??[]) as $person)$people[]=$person['name']??'';$doi=$x['doi']??'';$out[]=record($x['title']??'',$people,'Zenodo',$year,$x['journal_title']??$x['journal']['title']??'',$doi,$row['links']['html']??$x['url']??'');}
+    return array_values(array_filter($out,function($r){return $r['title']!=='';}));
+}
+function plos_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
+    global $SOURCE_TOTALS;$key=getenv('PLOS_API_KEY');if(!$key)throw new RuntimeException('PLOS requires an API key. Configure PLOS_API_KEY.');$rows=max(1,min(100,$limit));$query='('.$q.') AND publication_date:['.$from.'-01-01T00:00:00Z TO '.$to.'-12-31T23:59:59Z]';$url=query_url('https://api.plos.org/search',['q'=>$query,'fq'=>'doc_type:full','fl'=>'id,title_display,author_display,publication_date,journal,abstract','wt'=>'json','rows'=>$rows,'start'=>$offset,'api_key'=>$key]);$data=request_json($url);$response=$data['response']??[];$docs=$response['docs']??[];$SOURCE_TOTALS['PLOS']=(int)($response['numFound']??count($docs));$out=[];
+    foreach($docs as $x){$doi=$x['id']??'';$journal=(string)($x['journal']??'plosone');$articleUrl='https://journals.plos.org/'.$journal.'/article?id='.rawurlencode($doi);$out[]=record($x['title_display']??'',$x['author_display']??[],'PLOS',year_of($x['publication_date']??''),$journal,$doi,$articleUrl);}
+    return array_values(array_filter($out,function($r){return $r['title']!=='';}));
+}
+
 function email_json(string $url) {
     $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>2,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>6,CURLOPT_HTTPHEADER=>['Accept: application/json','User-Agent: Chitragupt/1.0 (public author contact lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);if($body===false||$status<200||$status>=300)return []; $json=json_decode($body,true);return is_array($json)?$json:[];
 }
 function email_text(string $url) {
     $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>2,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,CURLOPT_HTTPHEADER=>['Accept: application/xml,text/xml','User-Agent: Chitragupt/1.0 (public author contact lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);return $body!==false&&$status>=200&&$status<300?(string)$body:'';
+}
+function preprint_fulltext_emails(string $doi) {
+    if(!preg_match('~^10\.1101/[^\s<>"\']+$~i',$doi))return [];
+    foreach(['biorxiv','medrxiv'] as $server){$data=email_json('https://api.biorxiv.org/details/'.$server.'/'.rawurlencode($doi).'/na/json');$item=$data['collection'][0]??[];$xml=$item['jatsxml']??'';if(!$xml)continue;if(!preg_match('~^https?://~i',$xml))$xml='https://www.'.$server.'.org'.'/'.ltrim($xml,'/');$emails=email_candidates(email_text($xml));if($emails)return $emails;}
+    return [];
+}
+function plos_fulltext_emails(string $value,string $doi) {
+    $path=parse_url($value,PHP_URL_PATH)?:'';if(!preg_match('~^https://journals\.plos\.org/([^/]+)/article(?:/|$)~i',$value,$match))return [];$slug=$match[1];if(!$doi){parse_str(parse_url($value,PHP_URL_QUERY)??'',$params);$doi=$params['id']??'';}if(!$doi)return [];$url='https://journals.plos.org/'.$slug.'/article/file?id='.rawurlencode($doi).'&type=manuscript';return email_candidates(email_text($url));
+}
+function unpaywall_fulltext_emails(string $doi) {
+    $contact=getenv('UNPAYWALL_EMAIL');if(!$contact||!$doi)return [];$data=email_json(query_url('https://api.unpaywall.org/v2/'.rawurlencode($doi),['email'=>$contact]));$locations=$data['oa_locations']??[];if(!empty($data['best_oa_location']))array_unshift($locations,$data['best_oa_location']);$seen=[];foreach($locations as $location){foreach(['url_for_landing_page','url_for_pdf'] as $field){$url=$location[$field]??'';if(!$url||isset($seen[$url]))continue;$seen[$url]=true;$safe=public_https_url($url);if(!$safe)continue;$emails=email_candidates(email_text($safe));if($emails)return $emails;}}return [];
 }
 function open_fulltext_emails(string $doi) {
     if(!preg_match('~^10\.\d{4,9}/[^\s<>"\']+$~i',$doi))return [];
@@ -169,6 +211,7 @@ function open_fulltext_emails(string $doi) {
             $xml=email_text('https://www.ebi.ac.uk/europepmc/webservices/rest/'.$pmcid.'/fullTextXML');
             $emails=email_candidates($xml);
             if($emails)return $emails;
+            $bioc=email_text('https://www.ncbi.nlm.nih.gov/research/bionlp/RESTful/pmcoa.cgi/BioC_xml/'.rawurlencode($pmcid).'/unicode');$emails=email_candidates($bioc);if($emails)return $emails;
         }
         if($pmid){
             $xml=email_text(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi',['db'=>'pubmed','id'=>$pmid,'retmode'=>'xml']));
@@ -179,8 +222,11 @@ function open_fulltext_emails(string $doi) {
     return [];
 }
 function article_email(string $value,string $doi='') {
+    $emails=$doi?preprint_fulltext_emails($doi):[];if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$value];
+    $emails=plos_fulltext_emails($value,$doi);if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$value];
     $emails=$doi?open_fulltext_emails($doi):[];
     if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$value];
+    $emails=$doi?unpaywall_fulltext_emails($doi):[];if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$value];
     $current=public_https_url($value);if(!$current)return ['email'=>'','page'=>$value,'message'=>'The article link could not be checked.'];
     for($i=0;$i<5;$i++){
         $current=public_https_url($current);if(!$current)break;
@@ -210,13 +256,13 @@ function article_email(string $value,string $doi='') {
 }
 
 $endpoint=$_GET['endpoint']??'';
-if($endpoint==='config') answer(['scienceDirectEnabled'=>(bool)getenv('ELSEVIER_API_KEY')]);
+if($endpoint==='config') answer(['scienceDirectEnabled'=>(bool)getenv('ELSEVIER_API_KEY'),'openAlexEnabled'=>(bool)getenv('OPENALEX_API_KEY'),'coreEnabled'=>(bool)getenv('CORE_API_KEY'),'plosEnabled'=>(bool)getenv('PLOS_API_KEY'),'unpaywallEnabled'=>(bool)getenv('UNPAYWALL_EMAIL')]);
 if($endpoint==='search'){
     $q=trim((string)($_GET['q']??''));$from=max(1777,min(2026,(int)($_GET['from']??2000)));$to=max(1777,min(2026,(int)($_GET['to']??2026)));
     $selected=array_filter(explode(',',(string)($_GET['sources']??'PubMed,Europe PMC,OpenAlex,Crossref,MDPI')));if($q===''||$from>$to)answer(['error'=>$q===''?'Enter a search keyword.':'The start year must be before the end year.'],400);
-    $offsets=json_decode((string)($_GET['offsets']??'{}'),true);if(!is_array($offsets))$offsets=[];$jobs=[];foreach(['PubMed'=>'pubmed','Europe PMC'=>'europe','OpenAlex'=>'openalex','Semantic Scholar'=>'semantic','arXiv'=>'arxiv','OpenAIRE'=>'openaire'] as $name=>$fn)if(in_array($name,$selected,true))$jobs[$name]=$fn;
+    $offsets=json_decode((string)($_GET['offsets']??'{}'),true);if(!is_array($offsets))$offsets=[];$jobs=[];foreach(['PubMed'=>'pubmed','Europe PMC'=>'europe','OpenAlex'=>'openalex','Semantic Scholar'=>'semantic','arXiv'=>'arxiv','OpenAIRE'=>'openaire','DOAJ'=>'doaj','CORE'=>'core','DataCite'=>'datacite','Zenodo'=>'zenodo','PLOS'=>'plos','bioRxiv'=>'biorxiv','medRxiv'=>'medrxiv'] as $name=>$fn)if(in_array($name,$selected,true))$jobs[$name]=$fn;
     if(in_array('Crossref',$selected,true))$jobs['Crossref']='crossref';if(in_array('MDPI',$selected,true))$jobs['MDPI']='mdpi';$SOURCE_TOTALS=[];$groups=[];$counts=[];$notices=[];$starts=[];$nextOffsets=[];$batchLimit=max(1,min(500,(int)($_GET['limit']??500)));$perSourceLimit=min($batchLimit,max(1,intdiv($batchLimit,max(1,count($jobs)))));
-    foreach($jobs as $name=>$fn){$starts[$name]=max(0,(int)($offsets[$name]??0));try{switch($fn){case 'pubmed':$items=pubmed($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'europe':$items=europe_pmc($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'openalex':$items=openalex($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'crossref':$items=crossref($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'mdpi':$items=crossref($q,$from,$to,$starts[$name],$perSourceLimit,true);break;case 'semantic':$items=semanticscholar($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'arxiv':$items=arxiv($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'openaire':$items=openaire($q,$from,$to,$starts[$name],$perSourceLimit);break;default:throw new RuntimeException('Unsupported source.');}
+    foreach($jobs as $name=>$fn){$starts[$name]=max(0,(int)($offsets[$name]??0));try{switch($fn){case 'pubmed':$items=pubmed($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'europe':$items=europe_pmc($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'openalex':$items=openalex($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'crossref':$items=crossref($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'mdpi':$items=crossref($q,$from,$to,$starts[$name],$perSourceLimit,true);break;case 'semantic':$items=semanticscholar($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'arxiv':$items=arxiv($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'openaire':$items=openaire($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'doaj':$items=doaj_search($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'core':$items=core_search($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'datacite':$items=datacite_search($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'zenodo':$items=zenodo_search($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'plos':$items=plos_search($q,$from,$to,$starts[$name],$perSourceLimit);break;case 'biorxiv':$items=biorxiv_search($q,$from,$to,$starts[$name],$perSourceLimit,'biorxiv');break;case 'medrxiv':$items=biorxiv_search($q,$from,$to,$starts[$name],$perSourceLimit,'medrxiv');break;default:throw new RuntimeException('Unsupported source.');}
         if($name==='MDPI')foreach($items as &$item)$item['source']='MDPI';unset($item);
         $groups[$name]=$items;$counts[]=['name'=>$name==='MDPI'?'MDPI via Crossref':$name,'count'=>count($items)];$nextOffsets[$name]=$starts[$name]+count($items);}
       catch(Throwable $e){$groups[$name]=[];$nextOffsets[$name]=$starts[$name];$notices[]="$name: ".$e->getMessage();$counts[]=['name'=>$name,'count'=>0];}}
