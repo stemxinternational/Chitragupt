@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { resolve4, resolve6, resolveMx } from 'node:dns/promises';
 import { readFile } from 'node:fs/promises';
 import { URL } from 'node:url';
 
@@ -322,6 +323,25 @@ async function runSearch(params) {
   return { records, total: records.length, sources: sourceCounts, notices };
 }
 
+const readJsonBody = request => new Promise((resolve, reject) => {
+  let body = '';
+  request.on('data', chunk => { body += chunk; if (body.length > 200000) { reject(new Error('Request body is too large.')); request.destroy(); } });
+  request.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch { reject(new Error('Request body must be valid JSON.')); } });
+  request.on('error', reject);
+});
+const emailAddressFormat = value => {
+  const email = String(value || '').trim();
+  if (email.length > 254 || !/^[^\s@<>(),;:\\"\[\]]+@[^\s@<>(),;:\\"\[\]]+\.[^\s@<>(),;:\\"\[\]]+$/.test(email)) return false;
+  const [local, domain] = email.split('@');
+  return local.length <= 64 && !local.startsWith('.') && !local.endsWith('.') && !local.includes('..') && domain.split('.').every(part => part.length > 0 && part.length <= 63 && /^[a-z0-9-]+$/i.test(part) && !part.startsWith('-') && !part.endsWith('-'));
+};
+const lookupMailDomain = async domain => {
+  try { const records = await resolveMx(domain); if (records.some(record => record.exchange === '.')) return { status: 'invalid', reason: 'Domain explicitly does not accept email (null MX).' }; if (records.length) return { status: 'valid', reason: 'Mail exchanger (MX) record found.' }; }
+  catch (error) { if (!['ENODATA', 'ENOTFOUND', 'ENONAME'].includes(error.code)) return { status: 'unknown', reason: 'Mail records could not be checked (' + (error.code || 'DNS error') + ').' }; }
+  for (const lookup of [resolve4, resolve6]) { try { if ((await lookup(domain)).length) return { status: 'valid', reason: 'No MX record, but the domain resolves and may accept implicit email.' }; } catch (error) { if (!['ENODATA', 'ENOTFOUND', 'ENONAME'].includes(error.code)) return { status: 'unknown', reason: 'Mail records could not be checked (' + (error.code || 'DNS error') + ').' }; } }
+  return { status: 'invalid', reason: 'No MX or address records found for this domain.' };
+};
+
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${HOST}:${PORT}`);
   if (url.pathname === '/api/config') {
@@ -345,6 +365,17 @@ const server = http.createServer(async (request, response) => {
       const result = await findPublicEmail(url.searchParams.get('url') || '', url.searchParams.get('doi') || '');
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(result));
     } catch (error) { response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); response.end(JSON.stringify({ error: error.message })); }
+    return;
+  }
+  if (url.pathname === '/api/validate-emails' && request.method === 'POST') {
+    try {
+      const body = await readJsonBody(request), emails = body.emails;
+      if (!Array.isArray(emails) || emails.length > 500) { response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); response.end(JSON.stringify({ error: 'Send an emails array with at most 500 addresses.' })); return; }
+      const uniqueDomains = [...new Set(emails.map(email => String(email || '').trim()).filter(emailAddressFormat).map(email => email.split('@').pop().toLowerCase()))];
+      const domainResults = new Map(await Promise.all(uniqueDomains.map(async domain => [domain, await lookupMailDomain(domain)])));
+      const results = emails.map(value => { const email = String(value || '').trim(); if (!emailAddressFormat(email)) return { email, status: 'invalid', reason: 'Email format is not valid.' }; return { email, ...domainResults.get(email.split('@').pop().toLowerCase()) }; });
+      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify({ results }));
+    } catch (error) { response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); response.end(JSON.stringify({ error: error.message || 'Could not check addresses.' })); }
     return;
   }
   if (url.pathname !== '/' && url.pathname !== '/index.html') {
