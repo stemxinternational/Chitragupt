@@ -1,0 +1,7 @@
+Options -Indexes
+RewriteEngine On
+
+# Route the app API through PHP on Hostinger's PHP/HTML hosting.
+RewriteRule ^api/(search|config|email)$ api/index.php?endpoint=$1 [QSA,L]
+
+
