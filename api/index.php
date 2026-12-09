@@ -112,8 +112,10 @@ function pubmed(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS; $s=request_json(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi',['db'=>'pubmed','term'=>$q,'mindate'=>"$from/01/01",'maxdate'=>"$to/12/31",'datetype'=>'pdat','retstart'=>$offset,'retmax'=>$limit,'retmode'=>'json','sort'=>'relevance']));
     $SOURCE_TOTALS['PubMed']=(int)($s['esearchresult']['count']??0);
     $ids=$s['esearchresult']['idlist']??[]; if (!$ids) return [];
-    $d=request_json(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi',['db'=>'pubmed','id'=>implode(',',$ids),'retmode'=>'json'])); $fullNames=pubmed_full_author_names($ids);$out=[];
-    foreach($ids as $id){$x=$d['result'][$id]??[];$doi='';foreach(($x['articleids']??[]) as $a)if(($a['idtype']??'')==='doi'){$doi=$a['value'];break;}
+    $summaries=[];$fullNames=[];
+    foreach(array_chunk($ids,100) as $idChunk){$summary=request_json(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi',['db'=>'pubmed','id'=>implode(',',$idChunk),'retmode'=>'json']));foreach($idChunk as $id)$summaries[$id]=$summary['result'][$id]??[];$fullNames+=pubmed_full_author_names($idChunk);}
+    $out=[];
+    foreach($ids as $id){$x=$summaries[$id]??[];$doi='';foreach(($x['articleids']??[]) as $a)if(($a['idtype']??'')==='doi'){$doi=$a['value'];break;}
         $people=$fullNames[$id]??array_column($x['authors']??[],'name');$r=record($x['title']??'',$people,'PubMed',$x['pubdate']??'',$x['fulljournalname']??'',$doi,"https://pubmed.ncbi.nlm.nih.gov/$id/");$affiliations=[];foreach(($x['authors']??[]) as $author)foreach(($author['affiliations']??[]) as $affiliation){if(is_string($affiliation))$affiliations[]=$affiliation;elseif(is_array($affiliation))$affiliations[]=$affiliation['name']??'';}if(!empty($x['affiliation']))$affiliations[]=$x['affiliation'];$r['countries']=countries_from_affiliations($affiliations);$out[]=$r;}
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
