@@ -221,12 +221,28 @@ function open_fulltext_emails(string $doi) {
     } catch(Throwable $ignored) {}
     return [];
 }
+function arxiv_html_emails(string $value,string $doi='') {
+    $id='';
+    $host=strtolower((string)(parse_url($value,PHP_URL_HOST)??''));
+    if(in_array($host,['arxiv.org','www.arxiv.org','export.arxiv.org'],true)){
+        $path=(string)(parse_url($value,PHP_URL_PATH)??'');
+        if(preg_match('~^/(?:abs|pdf|html)/(.+?)(?:\\.pdf)?$~i',$path,$match))$id=rawurldecode($match[1]);
+    }
+    if(!$id&&preg_match('~^10\\.48550/arxiv\\.(\\d{4}\\.\\d{4,5})$~i',trim($doi),$match))$id=$match[1];
+    if(!$id)return [];
+    $id=trim($id,'/');
+    if(!preg_match('~^(?:\\d{4}\\.\\d{4,5}|[A-Za-z][A-Za-z0-9.-]*/\\d{7})(?:v\\d+)?$~',$id))return [];
+    $path=str_replace('%2F','/',rawurlencode($id));
+    $html=email_text('https://arxiv.org/html/'.$path);
+    return $html?email_candidates($html):[];
+}
 function article_email(string $value,string $doi='') {
-    $emails=$doi?preprint_fulltext_emails($doi):[];if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$value];
-    $emails=plos_fulltext_emails($value,$doi);if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$value];
+    $emails=$doi?preprint_fulltext_emails($doi):[];if($emails)return ['email'=>implode('; ',$emails),'page'=>$value];
+    $emails=plos_fulltext_emails($value,$doi);if($emails)return ['email'=>implode('; ',$emails),'page'=>$value];
     $emails=$doi?open_fulltext_emails($doi):[];
-    if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$value];
-    $emails=$doi?unpaywall_fulltext_emails($doi):[];if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$value];
+    if($emails)return ['email'=>implode('; ',$emails),'page'=>$value];
+    $emails=$doi?unpaywall_fulltext_emails($doi):[];if($emails)return ['email'=>implode('; ',$emails),'page'=>$value];
+    $emails=arxiv_html_emails($value,$doi);if($emails)return ['email'=>implode('; ',$emails),'page'=>$value];
     $current=public_https_url($value);if(!$current)return ['email'=>'','page'=>$value,'message'=>'The article link could not be checked.'];
     for($i=0;$i<5;$i++){
         $current=public_https_url($current);if(!$current)break;
@@ -249,7 +265,7 @@ function article_email(string $value,string $doi='') {
                 try{$xml=request_text($xmlUrl);}catch(Throwable $ignored){$xml='';}if(preg_match('/automated check to ensure you are not a robot|verify (?:that )you are not a robot|captcha challenge/i',$xml))return ['email'=>'','page'=>$current,'error'=>'The publisher requires a verification check, so this article could not be checked automatically.'];$emails=email_candidates($xml);
             }
         }
-        if($emails)return ['email'=>implode('; ',array_slice($emails,0,5)),'page'=>$current];
+        if($emails)return ['email'=>implode('; ',$emails),'page'=>$current];
         break;
     }
     return ['email'=>'','page'=>$current,'message'=>'No public author email was found in the article page or available open full text.'];
