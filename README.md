@@ -13,11 +13,9 @@ There are no package installs. Set `PORT` to use another local port.
 
 ## Hostinger deployment
 
-The live Hostinger site is configured as PHP/HTML. The browser page calls `/api/search`, `/api/config`, `/api/email`, and `/api/validate-emails`; `.htaccess` routes these paths to `api/index.php`, which requests scholarly metadata server-side and returns JSON. Keep the Git deployment scoped to `chitragupt.stemxmedia.com`; do not change other domains. The PHP endpoint uses the existing hosting environment and does not require a database for one-off searches. A database can be added later for saved searches or shared history.
+The live Hostinger site is configured as PHP/HTML. The browser page calls `/api/search`, `/api/config`, and `/api/email`; `.htaccess` routes these paths to `api/index.php`, which requests scholarly metadata server-side and returns JSON. Keep the Git deployment scoped to `chitragupt.stemxmedia.com`; do not change other domains. Search and article email lookup do not require a database.
 
-The Email checker accepts CSV and TSV files (up to 5 MB and 10,000 contact rows). It reads the uploaded file in the browser, detects an Email/e-mail column or infers one from sample rows, and shows the original row data grouped by result status. The checker can match addresses against the browser's imported hard-bounce list and export the result as CSV. The built-in `/api/validate-emails` endpoint accepts up to 500 email addresses per POST and checks address format plus MX/A/AAAA DNS records. A found mail domain does not prove that a specific mailbox exists or can receive mail; this endpoint does not perform mailbox-level SMTP verification and does not integrate a verification vendor.
-
-For local development, the Node.js server in this repository exposes the same API routes. In Hostinger, the PHP router provides those routes on the existing PHP/HTML site.
+The standalone uploaded-sheet Email checker has been removed. Article author email lookup and article-results filtering remain available. For local development, the Node.js server in this repository exposes the same API routes. In Hostinger, the PHP router provides those routes on the existing PHP/HTML site.
 
 ## Search sources
 
@@ -40,7 +38,7 @@ The interface includes these research services:
 - ScienceDirect: Elsevier Search API. Requires an API key and suitable entitlement.
 - Unpaywall: optional open-access route used during DOI email lookup. Requires a contact email.
 
-The app removes duplicate records across selected services using DOI, then title matching. A search batch can collect up to 500 records across selected sources. Results can be paged at 50, 100, or 500 rows. Some sources have smaller service limits, or require keys and publisher access. API keys are never stored in the browser or committed to the repository.
+The app removes duplicate records across selected services using DOI, then normalized title, publication year, and first author. A search batch can collect up to 500 records across selected sources. Results can be paged at 50, 100, or 500 rows. Some sources have smaller service limits, or require keys and publisher access. API keys are never stored in the browser or committed to the repository.
 
 ### Configure optional API keys
 
