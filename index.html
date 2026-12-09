@@ -168,8 +168,8 @@
     try{
       const cols=[['Title','title'],['Authors','authors'],['Author email','email'],['Source','source'],['Journal','journal'],['Year','year'],['Article link','url']];
       const quote=v=>'"'+String(Array.isArray(v)?v.join('; '):v??'').replace(/"/g,'""')+'"';
-      const csv=[cols.map(x=>quote(x[0])).join(','),...data.map(r=>{const pairs=contactPairs(r);return cols.map(x=>quote(x[1]==='email'?pairs.map(p=>p.email).join('; '):x[1]==='authors'?pairs.map(p=>p.author).join('; '):r[x[1]])).join(',')})].join('\\r\\n');
-      const blob=new Blob(['\\ufeff'+csv],{type:'text/csv;charset=utf-8'}),objectUrl=URL.createObjectURL(blob),a=document.createElement('a');
+      const csv=[cols.map(x=>quote(x[0])).join(','),...data.map(r=>{const pairs=contactPairs(r);return cols.map(x=>quote(x[1]==='email'?pairs.map(p=>p.email).join('; '):x[1]==='authors'?pairs.map(p=>p.author).join('; '):r[x[1]])).join(',')})].join('\r\n');
+      const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}),objectUrl=URL.createObjectURL(blob),a=document.createElement('a');
       const filename=(lastQuery||'articles').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'articles';
       a.href=objectUrl;a.download='articles-'+filename+'.csv';a.style.display='none';document.body.appendChild(a);a.click();a.remove();
       if(status)status.textContent='CSV download started with '+data.length.toLocaleString()+' rows.';
