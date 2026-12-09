@@ -318,7 +318,7 @@ function arxiv_html_emails(string $value,string $doi='') {
     $id=trim($id,'/');
     if(!preg_match('~^(?:\\d{4}\\.\\d{4,5}|[A-Za-z][A-Za-z0-9.-]*/\\d{7})(?:v\\d+)?$~',$id))return [];
     $path=str_replace('%2F','/',rawurlencode($id));
-    $html=email_text('https://arxiv.org/html/'.$path);remember_article_contacts($html);
+    $html=email_text('https://arxiv.org/html/'.$path);remember_article_contacts($html,'https://arxiv.org/html/'.$path);
     return $html?email_candidates($html):[];
 }
 function collect_jsonld_author_pairs($node,array &$pairs): void {
@@ -328,7 +328,7 @@ function collect_jsonld_author_pairs($node,array &$pairs): void {
     if($name!==''&&count($emails)===1)$pairs[]=['author'=>$name,'email'=>$emails[0]];
     foreach($node as $value)if(is_array($value))collect_jsonld_author_pairs($value,$pairs);
 }
-function author_email_pairs(string $source,array $articleAuthors=[]): array {
+function author_email_pairs(string $source,array $articleAuthors=[],string $articleUrl=''): array {
     $pairs=[];$source=html_entity_decode($source,ENT_QUOTES|ENT_HTML5,'UTF-8');$metaNames=[];$metaEmails=[];
     if(preg_match_all('~<meta\\b[^>]*>~i',$source,$tags))foreach($tags[0] as $tag){
         $attrs=[];if(preg_match_all('~([a-zA-Z_:][-a-zA-Z0-9_:.]*)\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))~',$tag,$matches,PREG_SET_ORDER))foreach($matches as $m)$attrs[strtolower($m[1])]=html_entity_decode($m[2]??$m[3]??$m[4]??'',ENT_QUOTES|ENT_HTML5,'UTF-8');
@@ -354,12 +354,19 @@ function author_email_pairs(string $source,array $articleAuthors=[]): array {
     $allFound=count($positions)>0;
     if($allFound){for($j=1;$j<count($positions);$j++)if($positions[$j]['start']<=$positions[$j-1]['start']){$allFound=false;break;}}
     if($allFound){foreach($positions as $j=>$entry){$end=$positions[$j+1]['start']??min(strlen($plain),$entry['end']+1200);$segment=substr($plain,$entry['end'],max(0,$end-$entry['end']));$emails=email_candidates($segment);if(count($emails)===1)$pairs[]=['author'=>$entry['author'],'email'=>$emails[0]];}}
+    $host=strtolower((string)(parse_url($articleUrl,PHP_URL_HOST)??''));$path=(string)(parse_url($articleUrl,PHP_URL_PATH)??'');
+    if(in_array($host,['arxiv.org','www.arxiv.org'],true)&&preg_match('~^/html/~i',$path)&&count($authors)>0&&count($positions)===count($authors)&&$allFound){
+        $last=$positions[count($positions)-1];$abstractPos=stripos($plain,'Abstract',$last['end']);
+        if($abstractPos!==false){$header=substr($plain,0,$abstractPos);$headerEmails=email_candidates($header);$firstEmailPos=$headerEmails?stripos($header,strtolower($headerEmails[0])):false;
+            if(count($headerEmails)===count($authors)&&$firstEmailPos!==false&&$firstEmailPos>$last['end'])foreach($authors as $index=>$author)$pairs[]=['author'=>$author,'email'=>$headerEmails[$index]];
+        }
+    }
     $unique=[];foreach($pairs as $pair){$key=strtolower($pair['email']);$unique[$key]=$pair;}return array_values($unique);
 }
-function remember_article_contacts(string $source): void {
+function remember_article_contacts(string $source,string $articleUrl=''): void {
     global $ARTICLE_EMAIL_AUTHORS,$ARTICLE_EMAIL_CONTACTS;
     if($source==='')return;
-    foreach(author_email_pairs($source,is_array($ARTICLE_EMAIL_AUTHORS??null)?$ARTICLE_EMAIL_AUTHORS:[]) as $pair)$ARTICLE_EMAIL_CONTACTS[strtolower($pair['email'])]=$pair;
+    foreach(author_email_pairs($source,is_array($ARTICLE_EMAIL_AUTHORS??null)?$ARTICLE_EMAIL_AUTHORS:[],$articleUrl) as $pair)$ARTICLE_EMAIL_CONTACTS[strtolower($pair['email'])]=$pair;
 }
 function article_email_result(array $emails,string $page): array {
     global $ARTICLE_EMAIL_CONTACTS;
