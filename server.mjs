@@ -13,6 +13,15 @@ const OPENALEX_API_KEY = process.env.OPENALEX_API_KEY || '';
 const CORE_API_KEY = process.env.CORE_API_KEY || '';
 const PLOS_API_KEY = process.env.PLOS_API_KEY || '';
 const UNPAYWALL_EMAIL = process.env.UNPAYWALL_EMAIL || '';
+const CHITRAGUPT_CONTACT_EMAIL = process.env.CHITRAGUPT_CONTACT_EMAIL || '';
+const providerNextAt = new Map();
+const waitForProvider = async host => {
+  const interval = /arxiv\.org$/i.test(host) ? 3100 : /ncbi\.nlm\.nih\.gov$/i.test(host) ? 340 : /crossref\.org$/i.test(host) ? (CHITRAGUPT_CONTACT_EMAIL ? 340 : 1050) : 150;
+  const now = Date.now(), slot = Math.max(now, providerNextAt.get(host) || 0);
+  providerNextAt.set(host, slot + interval);
+  if (slot > now) await new Promise(resolve => setTimeout(resolve, slot - now));
+};
+
 
 const cleanTitle = value => Array.isArray(value) ? value[0] || '' : String(value || '');
 const doiUrl = value => value ? `https://doi.org/${String(value).replace(/^https?:\/\/(dx\.)?doi\.org\//i, '')}` : '';
@@ -25,11 +34,15 @@ const authorList = value => (Array.isArray(value) ? value : []).map(a => {
   return [a?.given, a?.family].filter(Boolean).join(' ') || a?.name || a?.fullName || '';
 }).filter(Boolean);
 const withTimeout = async (url, options = {}) => {
-  const host = new URL(url).hostname;
+  const requestUrl = new URL(url);
+  const host = requestUrl.hostname;
+  if (/^api\\.crossref\\.org$/i.test(host) && CHITRAGUPT_CONTACT_EMAIL && !requestUrl.searchParams.has('mailto')) requestUrl.searchParams.set('mailto', CHITRAGUPT_CONTACT_EMAIL);
+  if (/ncbi\\.nlm\\.nih\\.gov$/i.test(host)) { if (!requestUrl.searchParams.has('tool')) requestUrl.searchParams.set('tool', 'Chitragupt'); if (CHITRAGUPT_CONTACT_EMAIL && !requestUrl.searchParams.has('email')) requestUrl.searchParams.set('email', CHITRAGUPT_CONTACT_EMAIL); }
+  await waitForProvider(host);
   const timeoutMs = host === 'www.ebi.ac.uk' ? 60000 : 35000;
   let response;
   try {
-    response = await fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs), headers: { 'User-Agent': 'Chitragupt/1.0 (local scholarly metadata search)', ...(options.headers || {}) } });
+    response = await fetch(requestUrl.href, { ...options, signal: AbortSignal.timeout(timeoutMs), headers: { 'User-Agent': 'Chitragupt/1.0 (local scholarly metadata search)', ...(options.headers || {}) } });
   } catch (error) {
     const reason = error.cause?.code || error.cause?.message || error.message;
     if (error.name === 'TimeoutError' || error.name === 'AbortError') throw new Error(`${host} timed out after ${Math.round(timeoutMs / 1000)} seconds. Try again or deselect this source.`);
