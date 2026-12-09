@@ -271,17 +271,18 @@ function email_text(string $url) {
 }
 function preprint_fulltext_emails(string $doi) {
     if(!preg_match('~^10\.1101/[^\s<>"\']+$~i',$doi))return [];
-    foreach(['biorxiv','medrxiv'] as $server){$data=email_json('https://api.biorxiv.org/details/'.$server.'/'.rawurlencode($doi).'/na/json');$item=$data['collection'][0]??[];$xml=$item['jatsxml']??'';if(!$xml)continue;if(!preg_match('~^https?://~i',$xml))$xml='https://www.'.$server.'.org'.'/'.ltrim($xml,'/');$emails=email_candidates(email_text($xml));if($emails)return $emails;}
+    foreach(['biorxiv','medrxiv'] as $server){$data=email_json('https://api.biorxiv.org/details/'.$server.'/'.rawurlencode($doi).'/na/json');$item=$data['collection'][0]??[];$xml=$item['jatsxml']??'';if(!$xml)continue;if(!preg_match('~^https?://~i',$xml))$xml='https://www.'.$server.'.org'.'/'.ltrim($xml,'/');$source=email_text($xml);remember_article_contacts($source);$emails=email_candidates($source);if($emails)return $emails;}
     return [];
 }
 function plos_fulltext_emails(string $value,string $doi) {
-    $path=parse_url($value,PHP_URL_PATH)?:'';if(!preg_match('~^https://journals\.plos\.org/([^/]+)/article(?:/|$)~i',$value,$match))return [];$slug=$match[1];if(!$doi){parse_str(parse_url($value,PHP_URL_QUERY)??'',$params);$doi=$params['id']??'';}if(!$doi)return [];$url='https://journals.plos.org/'.$slug.'/article/file?id='.rawurlencode($doi).'&type=manuscript';return email_candidates(email_text($url));
+    $path=parse_url($value,PHP_URL_PATH)?:'';if(!preg_match('~^https://journals\.plos\.org/([^/]+)/article(?:/|$)~i',$value,$match))return [];$slug=$match[1];if(!$doi){parse_str(parse_url($value,PHP_URL_QUERY)??'',$params);$doi=$params['id']??'';}if(!$doi)return [];$url='https://journals.plos.org/'.$slug.'/article/file?id='.rawurlencode($doi).'&type=manuscript';$source=email_text($url);remember_article_contacts($source);return email_candidates($source);
 }
 function unpaywall_fulltext_emails(string $doi) {
-    $contact=getenv('UNPAYWALL_EMAIL');if(!$contact||!$doi)return [];$data=email_json(query_url('https://api.unpaywall.org/v2/'.rawurlencode($doi),['email'=>$contact]));$locations=$data['oa_locations']??[];if(!empty($data['best_oa_location']))array_unshift($locations,$data['best_oa_location']);$seen=[];foreach($locations as $location){foreach(['url_for_landing_page','url_for_pdf'] as $field){$url=$location[$field]??'';if(!$url||isset($seen[$url]))continue;$seen[$url]=true;$safe=public_https_url($url);if(!$safe)continue;$emails=email_candidates(email_text($safe));if($emails)return $emails;}}return [];
+    $contact=getenv('UNPAYWALL_EMAIL');if(!$contact||!$doi)return [];$data=email_json(query_url('https://api.unpaywall.org/v2/'.rawurlencode($doi),['email'=>$contact]));$locations=$data['oa_locations']??[];if(!empty($data['best_oa_location']))array_unshift($locations,$data['best_oa_location']);$seen=[];foreach($locations as $location){foreach(['url_for_landing_page','url_for_pdf'] as $field){$url=$location[$field]??'';if(!$url||isset($seen[$url]))continue;$seen[$url]=true;$safe=public_https_url($url);if(!$safe)continue;$source=email_text($safe);remember_article_contacts($source);$emails=email_candidates($source);if($emails)return $emails;}}return [];
 }
 function open_fulltext_emails(string $doi) {
-    if(!preg_match('~^10\.\d{4,9}/[^\s<>"\']+$~i',$doi))return [];
+    if(!preg_match('~^10\\.\\d{4,9}/[^\\s<>"\\x27]+$~i',$doi))return [];
+    $collected=[];
     try {
         $result=email_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>'DOI:'.$doi,'format'=>'json','pageSize'=>1,'resultType'=>'lite']));
         $article=$result['resultList']['result'][0]??[];$pmcid=$article['pmcid']??'';$pmid=$article['pmid']??'';
@@ -295,21 +296,15 @@ function open_fulltext_emails(string $doi) {
         }
         if($pmcid){
             if(!preg_match('/^PMC/i',$pmcid))$pmcid='PMC'.$pmcid;
-            $page=email_text('https://pmc.ncbi.nlm.nih.gov/articles/'.$pmcid.'/');
-            $emails=email_candidates($page);
-            if($emails)return $emails;
-            $xml=email_text('https://www.ebi.ac.uk/europepmc/webservices/rest/'.$pmcid.'/fullTextXML');
-            $emails=email_candidates($xml);$contacts=author_email_pairs($xml);
-            if($emails)return $emails;
-            $bioc=email_text('https://www.ncbi.nlm.nih.gov/research/bionlp/RESTful/pmcoa.cgi/BioC_xml/'.rawurlencode($pmcid).'/unicode');$emails=email_candidates($bioc);if($emails)return $emails;
+            $page=email_text('https://pmc.ncbi.nlm.nih.gov/articles/'.$pmcid.'/');remember_article_contacts($page);$collected=array_merge($collected,email_candidates($page));
+            $xml=email_text('https://www.ebi.ac.uk/europepmc/webservices/rest/'.$pmcid.'/fullTextXML');remember_article_contacts($xml);$collected=array_merge($collected,email_candidates($xml));
+            $bioc=email_text('https://www.ncbi.nlm.nih.gov/research/bionlp/RESTful/pmcoa.cgi/BioC_xml/'.rawurlencode($pmcid).'/unicode');remember_article_contacts($bioc);$collected=array_merge($collected,email_candidates($bioc));
         }
         if($pmid){
-            $xml=email_text(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi',['db'=>'pubmed','id'=>$pmid,'retmode'=>'xml']));
-            $emails=email_candidates($xml);
-            if($emails)return $emails;
+            $xml=email_text(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi',['db'=>'pubmed','id'=>$pmid,'retmode'=>'xml']));remember_article_contacts($xml);$collected=array_merge($collected,email_candidates($xml));
         }
     } catch(Throwable $ignored) {}
-    return [];
+    return array_values(array_unique($collected));
 }
 function arxiv_html_emails(string $value,string $doi='') {
     $id='';
@@ -323,10 +318,17 @@ function arxiv_html_emails(string $value,string $doi='') {
     $id=trim($id,'/');
     if(!preg_match('~^(?:\\d{4}\\.\\d{4,5}|[A-Za-z][A-Za-z0-9.-]*/\\d{7})(?:v\\d+)?$~',$id))return [];
     $path=str_replace('%2F','/',rawurlencode($id));
-    $html=email_text('https://arxiv.org/html/'.$path);
+    $html=email_text('https://arxiv.org/html/'.$path);remember_article_contacts($html);
     return $html?email_candidates($html):[];
 }
-function author_email_pairs(string $source): array {
+function collect_jsonld_author_pairs($node,array &$pairs): void {
+    if(!is_array($node))return;
+    $name=trim((string)($node['name']??''));$emailValue=$node['email']??'';$emails=[];
+    if(is_string($emailValue))$emails=email_candidates($emailValue);elseif(is_array($emailValue))foreach($emailValue as $value)if(is_string($value))$emails=array_merge($emails,email_candidates($value));
+    if($name!==''&&count($emails)===1)$pairs[]=['author'=>$name,'email'=>$emails[0]];
+    foreach($node as $value)if(is_array($value))collect_jsonld_author_pairs($value,$pairs);
+}
+function author_email_pairs(string $source,array $articleAuthors=[]): array {
     $pairs=[];$source=html_entity_decode($source,ENT_QUOTES|ENT_HTML5,'UTF-8');$metaNames=[];$metaEmails=[];
     if(preg_match_all('~<meta\\b[^>]*>~i',$source,$tags))foreach($tags[0] as $tag){
         $attrs=[];if(preg_match_all('~([a-zA-Z_:][-a-zA-Z0-9_:.]*)\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))~',$tag,$matches,PREG_SET_ORDER))foreach($matches as $m)$attrs[strtolower($m[1])]=html_entity_decode($m[2]??$m[3]??$m[4]??'',ENT_QUOTES|ENT_HTML5,'UTF-8');
@@ -335,21 +337,44 @@ function author_email_pairs(string $source): array {
         if(in_array($key,['citation_author_email','author_email','dc.creator.email'],true)){foreach(email_candidates($value) as $email)$metaEmails[]=$email;}
     }
     if(count($metaNames)>0&&count($metaNames)===count($metaEmails))foreach($metaNames as $i=>$author){$email=$metaEmails[$i]??'';if(trim($author)!==''&&$email!=='')$pairs[]=['author'=>trim($author),'email'=>$email];}
+    if(preg_match_all('~<script\\b[^>]*type="application/ld\\+json"[^>]*>(.*?)</script>~is',$source,$jsonScripts))foreach($jsonScripts[1] as $jsonScript){$structured=json_decode(html_entity_decode($jsonScript,ENT_QUOTES|ENT_HTML5,'UTF-8'),true);if(is_array($structured))collect_jsonld_author_pairs($structured,$pairs);}
     if(preg_match_all('~<contrib\\b[^>]*>(.*?)</contrib>~is',$source,$blocks))foreach($blocks[1] as $block){
         $emails=email_candidates($block);if(count($emails)!==1)continue;$author='';
-        if(preg_match('~<(?:string-name|name)\\b[^>]*>(.*?)</(?:string-name|name)>~is',$block,$nm))$author=trim(preg_replace('~\\s+~',' ',html_entity_decode(strip_tags($nm[1]),ENT_QUOTES|ENT_HTML5,'UTF-8')));
+        if(preg_match('~<(?:string-name|name)\\b[^>]*>(.*?)</(?:string-name|name)>~is',$block,$nm)){if(preg_match('~<given-names\\b[^>]*>(.*?)</given-names>~is',$nm[1],$given)&&preg_match('~<surname\\b[^>]*>(.*?)</surname>~is',$nm[1],$family))$author=trim(preg_replace('~\\s+~',' ',strip_tags($given[1]).' '.strip_tags($family[1])));else $author=trim(preg_replace('~\\s+~',' ',html_entity_decode(strip_tags($nm[1]),ENT_QUOTES|ENT_HTML5,'UTF-8')));}
         if($author===''&&preg_match('~<given-names\\b[^>]*>(.*?)</given-names>~is',$block,$given)&&preg_match('~<surname\\b[^>]*>(.*?)</surname>~is',$block,$family))$author=trim(strip_tags($given[1]).' '.strip_tags($family[1]));
         if($author!=='')$pairs[]=['author'=>$author,'email'=>$emails[0]];
     }
+    // Match only exact article-supplied author names to nearby explicit email addresses.
+    $source=preg_replace('~href="mailto:([^"]+)"~i','$1',$source);$plain=preg_replace('~<(script|style|noscript)\\b[^>]*>.*?</\\1>~is',' ',$source);
+    $plain=html_entity_decode(strip_tags(preg_replace('~<[^>]+>~',' ',$plain)),ENT_QUOTES|ENT_HTML5,'UTF-8');
+    $plain=preg_replace('/\\s+/u',' ',$plain);
+    $authors=array_values(array_filter(array_map(static function($name){return trim((string)$name);},$articleAuthors),static fn($name)=>$name!==''));
+    $positions=[];
+    foreach($authors as $author){$pattern='~'.preg_replace('/\\s+/u','\\\\s+',preg_quote($author,'~')).'~iu';if(preg_match($pattern,$plain,$m,PREG_OFFSET_CAPTURE))$positions[]=['author'=>$author,'start'=>$m[0][1],'end'=>$m[0][1]+strlen($m[0][0])];}
+    $allFound=count($positions)>0;
+    if($allFound){for($j=1;$j<count($positions);$j++)if($positions[$j]['start']<=$positions[$j-1]['start']){$allFound=false;break;}}
+    if($allFound){foreach($positions as $j=>$entry){$end=$positions[$j+1]['start']??min(strlen($plain),$entry['end']+1200);$segment=substr($plain,$entry['end'],max(0,$end-$entry['end']));$emails=email_candidates($segment);if(count($emails)===1)$pairs[]=['author'=>$entry['author'],'email'=>$emails[0]];}}
     $unique=[];foreach($pairs as $pair){$key=strtolower($pair['email']);$unique[$key]=$pair;}return array_values($unique);
 }
-function article_email(string $value,string $doi='') {
-    $emails=$doi?preprint_fulltext_emails($doi):[];if($emails)return ['email'=>implode('; ',$emails),'contacts'=>[],'page'=>$value];
-    $emails=plos_fulltext_emails($value,$doi);if($emails)return ['email'=>implode('; ',$emails),'contacts'=>[],'page'=>$value];
+function remember_article_contacts(string $source): void {
+    global $ARTICLE_EMAIL_AUTHORS,$ARTICLE_EMAIL_CONTACTS;
+    if($source==='')return;
+    foreach(author_email_pairs($source,is_array($ARTICLE_EMAIL_AUTHORS??null)?$ARTICLE_EMAIL_AUTHORS:[]) as $pair)$ARTICLE_EMAIL_CONTACTS[strtolower($pair['email'])]=$pair;
+}
+function article_email_result(array $emails,string $page): array {
+    global $ARTICLE_EMAIL_CONTACTS;
+    $emails=array_values(array_unique(array_map('strtolower',$emails)));
+    $contacts=[];foreach($ARTICLE_EMAIL_CONTACTS as $email=>$pair)if(in_array($email,$emails,true))$contacts[]=$pair;
+    return ['email'=>implode('; ',$emails),'contacts'=>$contacts,'page'=>$page];
+}
+function article_email(string $value,string $doi='',array $authors=[]) {
+    global $ARTICLE_EMAIL_AUTHORS,$ARTICLE_EMAIL_CONTACTS;$ARTICLE_EMAIL_AUTHORS=$authors;$ARTICLE_EMAIL_CONTACTS=[];
+    $emails=$doi?preprint_fulltext_emails($doi):[];if($emails)return article_email_result($emails,$value);
+    $emails=plos_fulltext_emails($value,$doi);if($emails)return article_email_result($emails,$value);
     $emails=$doi?open_fulltext_emails($doi):[];
-    if($emails)return ['email'=>implode('; ',$emails),'contacts'=>[],'page'=>$value];
-    $emails=$doi?unpaywall_fulltext_emails($doi):[];if($emails)return ['email'=>implode('; ',$emails),'contacts'=>[],'page'=>$value];
-    $emails=arxiv_html_emails($value,$doi);if($emails)return ['email'=>implode('; ',$emails),'contacts'=>[],'page'=>$value];
+    if($emails)return article_email_result($emails,$value);
+    $emails=$doi?unpaywall_fulltext_emails($doi):[];if($emails)return article_email_result($emails,$value);
+    $emails=arxiv_html_emails($value,$doi);if($emails)return article_email_result($emails,$value);
     $current=public_https_url($value);if(!$current)return ['email'=>'','page'=>$value,'message'=>'The article link could not be checked.'];
     for($i=0;$i<5;$i++){
         $current=public_https_url($current);if(!$current)break;
@@ -365,15 +390,15 @@ function article_email(string $value,string $doi='') {
         }
         if($source===false){$lastError='Could not open article page: '.$err;break;}
         if($status<200||$status>=300){$lastError='Article page returned HTTP '.$status.'.';break;}
-        $emails=email_candidates((string)$source);$contacts=author_email_pairs((string)$source);
+        remember_article_contacts((string)$source);$emails=email_candidates((string)$source);
         if(!$emails){
             $path=parse_url($current,PHP_URL_PATH)?:'';
             if(preg_match('~^https://(?:www\.)?mdpi\.com(/[^?#]+)$~i',$current,$mdpi)&&substr($path,-4)!=='/xml'){
                 $xmlUrl='https://www.mdpi.com'.$mdpi[1].'/xml';
-                try{$xml=request_text($xmlUrl);}catch(Throwable $ignored){$xml='';}if(preg_match('/automated check to ensure you are not a robot|verify (?:that )you are not a robot|captcha challenge/i',$xml))return ['email'=>'','page'=>$current,'error'=>'The publisher requires a verification check, so this article could not be checked automatically.'];$emails=email_candidates($xml);
+                try{$xml=request_text($xmlUrl);}catch(Throwable $ignored){$xml='';}if(preg_match('/automated check to ensure you are not a robot|verify (?:that )you are not a robot|captcha challenge/i',$xml))return ['email'=>'','contacts'=>[],'page'=>$current,'error'=>'The publisher requires a verification check, so this article could not be checked automatically.'];remember_article_contacts($xml);$emails=email_candidates($xml);
             }
         }
-        if($emails)return ['email'=>implode('; ',$emails),'contacts'=>$contacts??[],'page'=>$current];
+        if($emails)return article_email_result($emails,$current);
         break;
     }
     return ['email'=>'','contacts'=>[],'page'=>$current,'message'=>'No public author email was found in the article page or available open full text.'];
@@ -396,6 +421,6 @@ if($endpoint==='search'){
     foreach($records as &$recordData)unset($recordData['countries']);unset($recordData);
     answer(['records'=>$records,'total'=>count($records),'sources'=>$counts,'notices'=>$notices,'offsets'=>$nextOffsets,'hasMore'=>$hasMore,'remainingEstimate'=>$remaining]);
 }
-if($endpoint==='email'){enforce_rate_limit('email',600,300);$requestedUrl=(string)($_GET['url']??'');$requestedDoi=(string)($_GET['doi']??'');if(strlen($requestedUrl)>4096||strlen($requestedDoi)>200)answer(['error'=>'The article address is too long.'],400);try{$doi=trim($requestedDoi);$doi=preg_replace('~^https?://(?:dx\.)?doi\.org/~i','',$doi);answer(article_email($requestedUrl,$doi));}catch(Throwable $e){$message=$e->getMessage();$status=preg_match('/timed? out|could not resolve|could not connect|could not retrieve|connection.*failed|cURL error|HTTP (?:408|425|429|5[0-9]{2})/i',$message)?503:400;answer(['error'=>$message],$status);}}
+if($endpoint==='email'){enforce_rate_limit('email',600,300);$requestedUrl=(string)($_GET['url']??'');$requestedDoi=(string)($_GET['doi']??'');$authors=json_decode((string)($_GET['authors']??'[]'),true);if(!is_array($authors))$authors=[];$authors=array_slice(array_values(array_filter(array_map(static fn($name)=>is_string($name)?trim(substr($name,0,300)):'',$authors),static fn($name)=>$name!=='')),0,100);if(strlen($requestedUrl)>4096||strlen($requestedDoi)>200)answer(['error'=>'The article address is too long.'],400);try{$doi=trim($requestedDoi);$doi=preg_replace('~^https?://(?:dx\.)?doi\.org/~i','',$doi);answer(article_email($requestedUrl,$doi,$authors));}catch(Throwable $e){$message=$e->getMessage();$status=preg_match('/timed? out|could not resolve|could not connect|could not retrieve|connection.*failed|cURL error|HTTP (?:408|425|429|5[0-9]{2})/i',$message)?503:400;answer(['error'=>$message],$status);}}
 answer(['error'=>'Unknown API endpoint.'],404);
 
