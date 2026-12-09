@@ -344,7 +344,8 @@ async function findPublicEmail(value, doi = '', articleAuthors = []) {
         }
       } catch {}
     }
-    return { email: [...new Set(usable.map(x => x.toLowerCase()))].join('; '), contacts, page: target.url.href };
+    const uniqueEmails=[...new Set(usable.map(x=>x.toLowerCase()))],contactMap=new Map(contacts.map(item=>[String(item.email||'').toLowerCase(),item])),orderedContacts=uniqueEmails.flatMap(email=>contactMap.has(email)?[contactMap.get(email)]:[]);
+    return { email: uniqueEmails.join('; '), contacts: orderedContacts, page: target.url.href };
   }
   throw new Error('Could not open the article page.');
 }
