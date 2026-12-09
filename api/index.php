@@ -72,7 +72,36 @@ function countries_from_affiliations(array $texts) {
 function query_url(string $base, array $params) { return $base . '?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986); }
 function y_of($value) { if (preg_match('/\b(1[5-9]\d{2}|20\d{2})\b/', (string)$value, $m)) return (int)$m[1]; return null; }
 function authors(array $people) {
-    $out=[];$seen=[]; foreach ($people as $p) { if (is_string($p)) $n=trim($p); else $n=trim(($p['given']??'').' '.($p['family']??'')) ?: ($p['name']??$p['fullName']??'');$key=strtolower($n); if ($n!==''&&!isset($seen[$key])) {$out[]=$n;$seen[$key]=true;} } return $out;
+    $out=[];$seen=[]; foreach ($people as $p) { if (is_string($p)) $n=trim($p); else $n=trim(($p['given']??'').' '.($p['family']??'').' '.($p['suffix']??'')) ?: ($p['name']??$p['fullName']??'');$key=strtolower($n); if ($n!==''&&!isset($seen[$key])) {$out[]=$n;$seen[$key]=true;} } return $out;
+}
+function author_list_score(array $people): int {
+    $score=0; foreach($people as $person){preg_match_all('/[\p{L}\p{N}]/u',(string)$person,$letters);$score+=count($letters[0]);} return $score;
+}
+function prefer_complete_authors(array $current,array $candidate): bool {
+    if(count($candidate)!==count($current))return count($candidate)>count($current);
+    return author_list_score($candidate)>author_list_score($current);
+}
+function pubmed_full_author_names(array $ids): array {
+    if(!$ids||!function_exists('simplexml_load_string'))return [];
+    try {
+        $xml=request_text(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi',['db'=>'pubmed','id'=>implode(',',$ids),'retmode'=>'xml']));
+        $previous=libxml_use_internal_errors(true);
+        $document=simplexml_load_string($xml,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOCDATA);
+        libxml_clear_errors();libxml_use_internal_errors($previous);
+        if(!$document)return [];
+        $byId=[];
+        foreach($document->PubmedArticle as $article){
+            $id=trim((string)$article->MedlineCitation->PMID);$names=[];
+            foreach($article->MedlineCitation->Article->AuthorList->Author as $author){
+                $collective=trim((string)$author->CollectiveName);
+                $given=trim((string)$author->ForeName);$family=trim((string)$author->LastName);$suffix=trim((string)$author->Suffix);
+                $name=$collective!==''?$collective:trim($given.' '.$family.($suffix!==''?' '.$suffix:''));
+                if($name!=='')$names[]=$name;
+            }
+            if($id!==''&&$names)$byId[$id]=$names;
+        }
+        return $byId;
+    } catch(Throwable $ignored) { return []; }
 }
 function record($title, array $people, string $source, $year=null, string $journal='', string $doi='', string $url='') {
     if (is_array($title)) $title=$title[0]??''; $title=trim((string)$title);
@@ -83,9 +112,9 @@ function pubmed(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS; $s=request_json(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi',['db'=>'pubmed','term'=>$q,'mindate'=>"$from/01/01",'maxdate'=>"$to/12/31",'datetype'=>'pdat','retstart'=>$offset,'retmax'=>$limit,'retmode'=>'json','sort'=>'relevance']));
     $SOURCE_TOTALS['PubMed']=(int)($s['esearchresult']['count']??0);
     $ids=$s['esearchresult']['idlist']??[]; if (!$ids) return [];
-    $d=request_json(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi',['db'=>'pubmed','id'=>implode(',',$ids),'retmode'=>'json'])); $out=[];
+    $d=request_json(query_url('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi',['db'=>'pubmed','id'=>implode(',',$ids),'retmode'=>'json'])); $fullNames=pubmed_full_author_names($ids);$out=[];
     foreach($ids as $id){$x=$d['result'][$id]??[];$doi='';foreach(($x['articleids']??[]) as $a)if(($a['idtype']??'')==='doi'){$doi=$a['value'];break;}
-        $r=record($x['title']??'',array_column($x['authors']??[],'name'),'PubMed',$x['pubdate']??'',$x['fulljournalname']??'',$doi,"https://pubmed.ncbi.nlm.nih.gov/$id/");$affiliations=[];foreach(($x['authors']??[]) as $author)foreach(($author['affiliations']??[]) as $affiliation){if(is_string($affiliation))$affiliations[]=$affiliation;elseif(is_array($affiliation))$affiliations[]=$affiliation['name']??'';}if(!empty($x['affiliation']))$affiliations[]=$x['affiliation'];$r['countries']=countries_from_affiliations($affiliations);$out[]=$r;}
+        $people=$fullNames[$id]??array_column($x['authors']??[],'name');$r=record($x['title']??'',$people,'PubMed',$x['pubdate']??'',$x['fulljournalname']??'',$doi,"https://pubmed.ncbi.nlm.nih.gov/$id/");$affiliations=[];foreach(($x['authors']??[]) as $author)foreach(($author['affiliations']??[]) as $affiliation){if(is_string($affiliation))$affiliations[]=$affiliation;elseif(is_array($affiliation))$affiliations[]=$affiliation['name']??'';}if(!empty($x['affiliation']))$affiliations[]=$x['affiliation'];$r['countries']=countries_from_affiliations($affiliations);$out[]=$r;}
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function europe_pmc(string $q,int $from,int $to,int $offset=0,int $limit=100) {
@@ -318,7 +347,7 @@ if($endpoint==='search'){
         $groups[$name]=$items;$counts[]=['name'=>$name==='MDPI'?'MDPI via Crossref':$name,'count'=>count($items)];$nextOffsets[$name]=$starts[$name]+(int)($SOURCE_CONSUMED[$name]??count($items));}
       catch(Throwable $e){$groups[$name]=[];$nextOffsets[$name]=$starts[$name];$notices[]="$name: ".$e->getMessage();$counts[]=['name'=>$name,'count'=>0];}}
     
-    $merged=[];foreach($groups as $items)foreach($items as $r){$key=$r['doi']?'doi:'.strtolower(preg_replace('~^https?://(dx\.)?doi\.org/~i','',$r['doi'])):'title:'.strtolower(preg_replace('/[^a-z0-9]+/i',' ',trim($r['title']))).'|year:'.($r['year']??'').'|author:'.strtolower(preg_replace('/[^a-z0-9]+/i',' ',trim((string)($r['authors'][0]??''))));if(!isset($merged[$key])){$r['sourceList']=array_map('trim',explode('·',$r['source']));$merged[$key]=$r;}else{foreach(array_map('trim',explode('·',$r['source'])) as $source)if(!in_array($source,$merged[$key]['sourceList'],true))$merged[$key]['sourceList'][]=$source;foreach(['email','authors','countries','journal','url','year'] as $f)if(empty($merged[$key][$f])&&!empty($r[$f]))$merged[$key][$f]=$r[$f];}}
+    $merged=[];foreach($groups as $items)foreach($items as $r){$key=$r['doi']?'doi:'.strtolower(preg_replace('~^https?://(dx\.)?doi\.org/~i','',$r['doi'])):'title:'.strtolower(preg_replace('/[^a-z0-9]+/i',' ',trim($r['title']))).'|year:'.($r['year']??'').'|author:'.strtolower(preg_replace('/[^a-z0-9]+/i',' ',trim((string)($r['authors'][0]??''))));if(!isset($merged[$key])){$r['sourceList']=array_map('trim',explode('·',$r['source']));$merged[$key]=$r;}else{foreach(array_map('trim',explode('·',$r['source'])) as $source)if(!in_array($source,$merged[$key]['sourceList'],true))$merged[$key]['sourceList'][]=$source;if(!empty($r['authors'])&&prefer_complete_authors($merged[$key]['authors']??[],$r['authors']))$merged[$key]['authors']=$r['authors'];foreach(['email','countries','journal','url','year'] as $f)if(empty($merged[$key][$f])&&!empty($r[$f]))$merged[$key][$f]=$r[$f];}}
     $records=array_values(array_map(function($r){$r['source']=implode(' · ',$r['sourceList']);unset($r['sourceList']);return $r;},$merged));usort($records,function($a,$b){return ($b['year']??0)<=>($a['year']??0);});$remaining=0;$hasMore=false;foreach($jobs as $name=>$fn){$total=(int)($SOURCE_TOTALS[$name]??0);$remaining+=max(0,$total-(int)($nextOffsets[$name]??0));if($total>(int)($nextOffsets[$name]??0))$hasMore=true;}
     foreach($records as &$recordData)unset($recordData['countries']);unset($recordData);
     answer(['records'=>$records,'total'=>count($records),'sources'=>$counts,'notices'=>$notices,'offsets'=>$nextOffsets,'hasMore'=>$hasMore,'remainingEstimate'=>$remaining]);
