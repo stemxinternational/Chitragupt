@@ -355,7 +355,7 @@ function author_email_pairs(string $source,array $articleAuthors=[],string $arti
     if($allFound){for($j=1;$j<count($positions);$j++)if($positions[$j]['start']<=$positions[$j-1]['start']){$allFound=false;break;}}
     if($allFound){foreach($positions as $j=>$entry){$end=$positions[$j+1]['start']??min(strlen($plain),$entry['end']+1200);$segment=substr($plain,$entry['end'],max(0,$end-$entry['end']));$emails=email_candidates($segment);if(count($emails)===1)$pairs[]=['author'=>$entry['author'],'email'=>$emails[0]];}}
     $host=strtolower((string)(parse_url($articleUrl,PHP_URL_HOST)??''));$path=(string)(parse_url($articleUrl,PHP_URL_PATH)??'');
-    if(in_array($host,['arxiv.org','www.arxiv.org'],true)&&preg_match('~^/html/~i',$path)&&count($authors)>0){
+    if(in_array($host,['arxiv.org','www.arxiv.org'],true)&&preg_match('~^/html/~i',$path)&&count($authors)>0&&count($positions)===count($authors)&&$allFound){
         $last=$positions[count($positions)-1];$abstractPos=stripos($plain,'Introduction',$last['end']);
         if($abstractPos!==false){$header=substr($plain,0,$abstractPos);$headerEmails=email_candidates($header);$firstEmailPos=$headerEmails?stripos($header,strtolower($headerEmails[0])):false;
             if(count($headerEmails)===count($authors))foreach($authors as $index=>$author)$pairs[]=['author'=>$author,'email'=>$headerEmails[$index]];
