@@ -50,6 +50,7 @@ Set these variables in the local shell before starting server.mjs, or in the PHP
 - ELSEVIER_API_KEY
 - SEMANTIC_SCHOLAR_API_KEY (optional)
 - UNPAYWALL_EMAIL (optional)
+- CHITRAGUPT_CONTACT_EMAIL (optional, recommended for Crossref and NCBI API identification)
 
 Without a required key, the source remains visible and is marked as needing a key. Add keys through the hosting environment settings. Do not put real keys in .env.example or commit them.
 
