@@ -11,7 +11,23 @@ header('Cache-Control: no-store');
 function answer(array $data, int $status = 200) {
     http_response_code($status); echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); exit;
 }
+function source_request_url(string $url): string {
+    $parts=parse_url($url);$host=strtolower((string)($parts['host']??''));$contact=trim((string)getenv('CHITRAGUPT_CONTACT_EMAIL'));
+    if(!filter_var($contact,FILTER_VALIDATE_EMAIL))$contact='';
+    if($host==='api.crossref.org'&&$contact&&!str_contains($url,'mailto='))$url.=(str_contains($url,'?')?'&':'?').'mailto='.rawurlencode($contact);
+    if(str_contains($host,'ncbi.nlm.nih.gov')){$params=[];parse_str((string)($parts['query']??''),$params);$params['tool']=$params['tool']??'Chitragupt';if($contact)$params['email']=$params['email']??$contact;$base=($parts['scheme']??'https').'://'.$host.($parts['path']??'');$url=$base.'?'.http_build_query($params,'','&',PHP_QUERY_RFC3986);}
+    return $url;
+}
+function source_wait(string $url): void {
+    $host=strtolower((string)parse_url($url,PHP_URL_HOST));$interval=str_contains($host,'arxiv.org')?3.1:(str_contains($host,'ncbi.nlm.nih.gov')?0.34:($host==='api.crossref.org'?(getenv('CHITRAGUPT_CONTACT_EMAIL')?0.34:1.05):0.15));
+    $path=sys_get_temp_dir().DIRECTORY_SEPARATOR.'chitragupt-provider-'.hash('sha256',$host).'.lock';$file=@fopen($path,'c+');if(!$file)return;
+    if(flock($file,LOCK_EX)){rewind($file);$last=(float)stream_get_contents($file);$wait=$interval-(microtime(true)-$last);if($wait>0)usleep((int)($wait*1000000));ftruncate($file,0);rewind($file);fwrite($file,(string)microtime(true));fflush($file);flock($file,LOCK_UN);}fclose($file);
+}
+function source_cache_path(string $url): string {
+    $dir=sys_get_temp_dir().DIRECTORY_SEPARATOR.'chitragupt-source-cache';if(!is_dir($dir))@mkdir($dir,0700,true);return $dir.DIRECTORY_SEPARATOR.hash('sha256',$url).'.json';
+}
 function request_json(string $url, array $headers = []) {
+    $url=source_request_url($url);$cache=source_cache_path($url);if(is_file($cache)&&filemtime($cache)>time()-600){$cached=json_decode((string)@file_get_contents($cache),true);if(is_array($cached))return $cached;}source_wait($url);
     $ch = curl_init($url);
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3,
         CURLOPT_CONNECTTIMEOUT => 12, CURLOPT_TIMEOUT => 65,
@@ -22,10 +38,10 @@ function request_json(string $url, array $headers = []) {
     if ($status < 200 || $status >= 300) throw new RuntimeException('Source returned HTTP ' . $status . '.');
     $json = json_decode($body, true);
     if (!is_array($json)) throw new RuntimeException('Source returned an invalid response.');
-    return $json;
+    @file_put_contents($cache,json_encode($json,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),LOCK_EX);return $json;
 }
 function request_text(string $url) {
-    $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>3,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,CURLOPT_HTTPHEADER=>['Accept: application/xml,text/xml','User-Agent: Chitragupt/1.0 (public article metadata lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$error=curl_error($ch);curl_close($ch);if($body===false)throw new RuntimeException('Could not retrieve open article metadata: '.$error);if($status<200||$status>=300)throw new RuntimeException('Open article metadata returned HTTP '.$status.'.');return (string)$body;
+    $url=source_request_url($url);source_wait($url);$ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>3,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,CURLOPT_HTTPHEADER=>['Accept: application/xml,text/xml','User-Agent: Chitragupt/1.0 (public article metadata lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$error=curl_error($ch);curl_close($ch);if($body===false)throw new RuntimeException('Could not retrieve open article metadata: '.$error);if($status<200||$status>=300)throw new RuntimeException('Open article metadata returned HTTP '.$status.'.');return (string)$body;
 }
 function usable_author_email(string $email) {
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return false;
@@ -101,7 +117,7 @@ function openaire(string $q,int $from,int $to,int $offset=0,int $limit=100) {
 }
 function arxiv(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS; $url=query_url('https://export.arxiv.org/api/query',['search_query'=>"all:$q AND submittedDate:[{$from}01010000 TO {$to}12312359]",'start'=>$offset,'max_results'=>$limit,'sortBy'=>'relevance','sortOrder'=>'descending']);
-    $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_CONNECTTIMEOUT=>12,CURLOPT_TIMEOUT=>65,CURLOPT_HTTPHEADER=>['Accept: application/atom+xml','User-Agent: Chitragupt/1.0 (scholarly metadata search)']]);$xml=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$err=curl_error($ch);curl_close($ch);if($xml===false)throw new RuntimeException('Could not connect to arXiv: '.$err);if($status<200||$status>=300)throw new RuntimeException('arXiv returned HTTP '.$status.'.');
+    source_wait($url);    $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_CONNECTTIMEOUT=>12,CURLOPT_TIMEOUT=>65,CURLOPT_HTTPHEADER=>['Accept: application/atom+xml','User-Agent: Chitragupt/1.0 (scholarly metadata search)']]);$xml=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$err=curl_error($ch);curl_close($ch);if($xml===false)throw new RuntimeException('Could not connect to arXiv: '.$err);if($status<200||$status>=300)throw new RuntimeException('arXiv returned HTTP '.$status.'.');
     if(preg_match('~<opensearch:totalResults>(\d+)</opensearch:totalResults>~',$xml,$tm))$SOURCE_TOTALS['arXiv']=(int)$tm[1];$out=[];preg_match_all('~<entry>(.*?)</entry>~s',$xml,$entries);foreach($entries[1]??[] as $entry){$get=function(string $tag)use($entry){if(preg_match('~<'.$tag.'(?:\s[^>]*)?>(.*?)</'.$tag.'>~s',$entry,$m))return html_entity_decode(strip_tags($m[1]),ENT_QUOTES|ENT_XML1,'UTF-8');return '';};$people=[];preg_match_all('~<author>\s*<name>(.*?)</name>\s*</author>~s',$entry,$am);foreach($am[1]??[] as $n)$people[]=html_entity_decode($n,ENT_QUOTES|ENT_XML1,'UTF-8');$out[]=record(preg_replace('/\s+/',' ',$get('title')),$people,'arXiv',$get('published'),'arXiv preprint','',$get('id'));}return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function public_https_url(string $value) {
@@ -174,10 +190,10 @@ function plos_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
 }
 
 function email_json(string $url) {
-    $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>2,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>6,CURLOPT_HTTPHEADER=>['Accept: application/json','User-Agent: Chitragupt/1.0 (public author contact lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);if($body===false||$status<200||$status>=300)return []; $json=json_decode($body,true);return is_array($json)?$json:[];
+    $url=source_request_url($url);source_wait($url);$ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>2,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>6,CURLOPT_HTTPHEADER=>['Accept: application/json','User-Agent: Chitragupt/1.0 (public author contact lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);if($body===false||$status<200||$status>=300)return []; $json=json_decode($body,true);return is_array($json)?$json:[];
 }
 function email_text(string $url) {
-    $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>2,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,CURLOPT_HTTPHEADER=>['Accept: application/xml,text/xml','User-Agent: Chitragupt/1.0 (public author contact lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);return $body!==false&&$status>=200&&$status<300?(string)$body:'';
+    $url=source_request_url($url);source_wait($url);$ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>2,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,CURLOPT_HTTPHEADER=>['Accept: application/xml,text/xml','User-Agent: Chitragupt/1.0 (public author contact lookup)']]);$body=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);return $body!==false&&$status>=200&&$status<300?(string)$body:'';
 }
 function preprint_fulltext_emails(string $doi) {
     if(!preg_match('~^10\.1101/[^\s<>"\']+$~i',$doi))return [];
