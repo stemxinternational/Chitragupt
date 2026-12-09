@@ -285,7 +285,7 @@ function fetchPinnedArticle(url,address) {
     request.once('error',reject);request.end();
   });
 }
-function explicitAuthorEmailPairs(source) {
+function explicitAuthorEmailPairs(source, articleAuthors = []) {
   const names=[],emails=[];
   const attr=(tag,key)=>{const doubleQuoted=tag.match(new RegExp(key+'="([^"]*)"','i'));const singleQuoted=tag.match(new RegExp(key+"='([^']*)'",'i'));return doubleQuoted?.[1]??singleQuoted?.[1]??''};
   for(const tag of source.match(/<meta\b[^>]*>/gi)||[]){
@@ -294,16 +294,31 @@ function explicitAuthorEmailPairs(source) {
     if(['citation_author_email','author_email','dc.creator.email'].includes(key)){for(const match of value.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)||[])emails.push(match)}
   }
   const pairs=[];if(names.length&&names.length===emails.length)for(let i=0;i<names.length;i++)if(names[i].trim()&&emails[i])pairs.push({author:names[i].trim(),email:emails[i].toLowerCase()});
+  const collectStructured=node=>{if(Array.isArray(node)){for(const child of node)collectStructured(child);return}if(!node||typeof node!=='object')return;const name=typeof node.name==='string'?node.name.trim():'',value=node.email,found=typeof value==='string'?[...value.matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)].map(x=>x[0].toLowerCase()):Array.isArray(value)?value.flatMap(x=>typeof x==='string'?[...x.matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)].map(y=>y[0].toLowerCase()):[]):[];if(name&&new Set(found).size===1)pairs.push({author:name,email:found[0]});for(const child of Object.values(node))if(child&&typeof child==='object')collectStructured(child)};
+  for(const script of source.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)){try{collectStructured(JSON.parse(decodeXml(script[1])))}catch{}}
+
   for(const block of source.matchAll(/<contrib\b[^>]*>([\s\S]*?)<\/contrib>/gi)){
     const values=[...block[1].matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)].map(m=>m[0]);if(values.length!==1)continue;
     const nameBlock=block[1].match(/<(?:string-name|name)\b[^>]*>([\s\S]*?)<\/(?:string-name|name)>/i);
-    let author=nameBlock?decodeXml(nameBlock[1].replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim()):'';
-    if(!author){const given=block[1].match(/<given-names\b[^>]*>([\s\S]*?)<\/given-names>/i),family=block[1].match(/<surname\b[^>]*>([\s\S]*?)<\/surname>/i);if(given&&family)author=decodeXml((given[1]+' '+family[1]).replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim())}
+    const given=(nameBlock?.[1]||block[1]).match(/<given-names\b[^>]*>([\s\S]*?)<\/given-names>/i),family=(nameBlock?.[1]||block[1]).match(/<surname\b[^>]*>([\s\S]*?)<\/surname>/i);let author=given&&family?decodeXml((given[1]+' '+family[1]).replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim()):nameBlock?decodeXml(nameBlock[1].replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim()):'';
     if(author)pairs.push({author,email:values[0].toLowerCase()});
+  }
+  const sourceWithMailto=source.replace(/href=["']mailto:([^"']+)["']/gi,'$1');const plain=decodeXml(sourceWithMailto.replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]+>/g,' ')).replace(/\s+/g,' ');
+  const normalized=plain.toLowerCase();
+  const authors=Array.isArray(articleAuthors)?articleAuthors.map(x=>String(x||'').trim()).filter(Boolean):[];
+  const positions=authors.map(author=>{const needle=author.replace(/\s+/g,' ').toLowerCase(),start=normalized.indexOf(needle);return start>=0?{author,start,end:start+needle.length}:null});
+  const matched=positions.filter(Boolean);if(matched.length&&matched.every((item,index)=>index===0||item.start>matched[index-1].start)){
+    for(let index=0;index<matched.length;index++){const item=matched[index],end=matched[index+1]?.start??Math.min(plain.length,item.end+1200),segment=plain.slice(item.end,end);const found=[...segment.matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)].map(m=>m[0].toLowerCase());const distinct=[...new Set(found)];if(distinct.length===1)pairs.push({author:item.author,email:distinct[0]})}
   }
   const unique=new Map();for(const pair of pairs)unique.set(pair.email,pair);return [...unique.values()];
 }
-async function findPublicEmail(value, doi = '') {
+async function findPublicEmail(value, doi = '') {').replace(/\\s+/g,'\\\\s+');const match=new RegExp(escaped,'i').exec(plain);return match?{author,start:match.index,end:match.index+match[0].length}:null});
+  if(authors.length&&positions.every(Boolean)&&positions.every((item,index)=>index===0||item.start>positions[index-1].start)){
+    for(let index=0;index<positions.length;index++){const item=positions[index],end=positions[index+1]?.start??Math.min(plain.length,item.end+1200),segment=plain.slice(item.end,end);const found=[...segment.matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi)].map(m=>m[0].toLowerCase());const distinct=[...new Set(found)];if(distinct.length===1)pairs.push({author:item.author,email:distinct[0]})}
+  }
+  const unique=new Map();for(const pair of pairs)unique.set(pair.email,pair);return [...unique.values()];
+}
+async function findPublicEmail(value, doi = '', articleAuthors = []) {
   let target = await safeArticleUrl(value);
   if (!target) throw new Error('Only public HTTPS article pages can be checked.');
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -325,8 +340,15 @@ async function findPublicEmail(value, doi = '') {
     for (const m of html.matchAll(/data-cfemail=["']([0-9a-f]+)["']/gi)) { const hex=m[1], key=parseInt(hex.slice(0,2),16); let email=''; for(let i=2;i<hex.length;i+=2) email+=String.fromCharCode(parseInt(hex.slice(i,i+2),16)^key); candidates.add(email); }
     const emails = [...candidates].map(x => x.replace(/^mailto:/i,'').trim()).filter(x => /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(x) && !/(sentry|tracking|analytics|telemetry|noreply|no-reply|bounce|mailer-daemon|mailgun|sendgrid|amazonses)/i.test(x.split('@').pop()));
     let usable = emails;
-    let contacts = explicitAuthorEmailPairs(html);
-    if (!usable.length && /^10\.\d{4,9}\/\S+$/i.test(doi)) {
+    let contacts = explicitAuthorEmailPairs(html,articleAuthors);
+    const arxivHost=/^(?:www\.)?arxiv\.org$/i.test(new URL(target.url).hostname);
+    const arxivDoi=String(doi).match(/^10\.48550\/arxiv\.(\d{4}\.\d{4,5})$/i);
+    const arxivPath=new URL(target.url).pathname.match(/^\/(?:abs|pdf|html)\/(.+?)(?:\.pdf)?$/i);
+    const arxivId=arxivDoi?.[1]||((arxivHost&&arxivPath)?decodeURIComponent(arxivPath[1]):'');
+    if(arxivId&&/^\d{4}\.\d{4,5}(?:v\d+)?$/i.test(arxivId)){
+      try{const arxivUrl='https://arxiv.org/html/'+encodeURIComponent(arxivId);const arxivResponse=await withTimeout(arxivUrl,{headers:{Accept:'text/html'}});if(arxivResponse.ok){const arxivHtml=await arxivResponse.text();const arxivEmails=[...arxivHtml.matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)].map(m=>m[0].toLowerCase());usable=[...new Set([...usable,...arxivEmails])];contacts=[...contacts,...explicitAuthorEmailPairs(arxivHtml,articleAuthors)];}}catch{}
+    }
+    if (/^10\.\d{4,9}\/\S+$/i.test(doi)) {
       try {
         const lookup = new URL('https://www.ebi.ac.uk/europepmc/webservices/rest/search');
         lookup.search = new URLSearchParams({ query: `DOI:${doi}`, format: 'json', pageSize: '1', resultType: 'lite' }).toString();
@@ -334,8 +356,8 @@ async function findPublicEmail(value, doi = '') {
         if (pmcid) {
           const xmlUrl = `https://www.ebi.ac.uk/europepmc/webservices/rest/${encodeURIComponent(pmcid)}/fullTextXML`;
           const xml = await (await withTimeout(xmlUrl, { headers: { Accept: 'application/xml,text/xml' } })).text();
-          contacts = explicitAuthorEmailPairs(xml);
-          usable = [...xml.matchAll(/<(?:email|emailAddress)\b[^>]*>([\s\S]*?)<\/(?:email|emailAddress)>/gi)].map(m => m[1].replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').trim()).filter(x => /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(x) && !/(sentry|tracking|analytics|telemetry|noreply|no-reply|bounce|mailer-daemon|mailgun|sendgrid|amazonses)/i.test(x.split('@').pop()));
+          contacts = [...contacts,...explicitAuthorEmailPairs(xml,articleAuthors)];
+          usable = [...new Set([...usable,...[...xml.matchAll(/<(?:email|emailAddress)\b[^>]*>([\s\S]*?)<\/(?:email|emailAddress)>/gi)].map(m => m[1].replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').trim()).filter(x => /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(x) && !/(sentry|tracking|analytics|telemetry|noreply|no-reply|bounce|mailer-daemon|mailgun|sendgrid|amazonses)/i.test(x.split('@').pop()))])];
         }
       } catch {}
     }
@@ -429,9 +451,9 @@ const server = http.createServer(async (request, response) => {
   if (url.pathname === '/api/email' && request.method === 'GET') {
     try {
       enforceApiRate(request,'email',600,300000);
-      const articleUrl=url.searchParams.get('url')||'',doi=url.searchParams.get('doi')||'';
+      const articleUrl=url.searchParams.get('url')||'',doi=url.searchParams.get('doi')||'';let authors=[];try{const parsed=JSON.parse(url.searchParams.get('authors')||'[]');if(Array.isArray(parsed))authors=parsed.filter(x=>typeof x==='string').map(x=>x.trim().slice(0,300)).filter(Boolean).slice(0,100)}catch{}
       if(articleUrl.length>4096||doi.length>200)throw new Error('The article address is too long.');
-      const result = await findPublicEmail(articleUrl,doi);
+      const result = await findPublicEmail(articleUrl,doi,authors);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(result));
     } catch (error) { response.writeHead(error.status||400, { 'Content-Type': 'application/json; charset=utf-8', ...(error.retryAfter?{'Retry-After':String(error.retryAfter)}:{}) }); response.end(JSON.stringify({ error: error.message })); }
     return;
