@@ -1,5 +1,8 @@
 import http from 'node:http';
-import { resolve4, resolve6, resolveMx } from 'node:dns/promises';
+import https from 'node:https';
+import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
+import { resolve4, resolve6 } from 'node:dns/promises';
 import { readFile } from 'node:fs/promises';
 import { URL } from 'node:url';
 
@@ -15,6 +18,14 @@ const PLOS_API_KEY = process.env.PLOS_API_KEY || '';
 const UNPAYWALL_EMAIL = process.env.UNPAYWALL_EMAIL || '';
 const CHITRAGUPT_CONTACT_EMAIL = process.env.CHITRAGUPT_CONTACT_EMAIL || '';
 const providerNextAt = new Map();
+const apiRateBuckets = new Map();
+function enforceApiRate(request, bucket, limit, windowMs) {
+  const now=Date.now(),key=`${bucket}:${request.socket.remoteAddress||'unknown'}`;let state=apiRateBuckets.get(key);
+  if(!state||now-state.started>=windowMs)state={started:now,count:0};
+  if(state.count>=limit){const error=new Error('Too many requests. Wait briefly, then try again.');error.status=429;error.retryAfter=Math.max(1,Math.ceil((state.started+windowMs-now)/1000));throw error;}
+  state.count++;apiRateBuckets.set(key,state);
+  if(apiRateBuckets.size>10000)for(const [oldKey,value] of apiRateBuckets)if(now-value.started>windowMs*2)apiRateBuckets.delete(oldKey);
+}
 const waitForProvider = async host => {
   const interval = /arxiv\.org$/i.test(host) ? 3100 : /ncbi\.nlm\.nih\.gov$/i.test(host) ? 340 : /crossref\.org$/i.test(host) ? (CHITRAGUPT_CONTACT_EMAIL ? 340 : 1050) : 150;
   const now = Date.now(), slot = Math.max(now, providerNextAt.get(host) || 0);
@@ -56,7 +67,15 @@ const withTimeout = async (url, options = {}) => {
   }
   return response;
 };
-const getJSON = async (url, options) => (await withTimeout(url, options)).json();
+const jsonResponseCache=new Map();
+const getJSON=async(url,options)=>{
+  const key=String(url)+(options?.headers?.Authorization?'|auth:'+options.headers.Authorization.slice(0,20):'');const now=Date.now(),cached=jsonResponseCache.get(key);
+  if(cached&&cached.expires>now)return structuredClone(cached.value);
+  if(cached)jsonResponseCache.delete(key);
+  const value=await (await withTimeout(url,options)).json();jsonResponseCache.set(key,{expires:now+600000,value});
+  if(jsonResponseCache.size>1000)for(const [cacheKey,item] of jsonResponseCache)if(item.expires<=now)jsonResponseCache.delete(cacheKey);
+  return structuredClone(value);
+};
 const formatRecord = ({ title, authors = [], email = '', source, year, journal = '', doi = '', url = '' }) => ({
   title: cleanTitle(title), authors: authorList(authors), email: email || '', source,
   year: Number(year) || yearOf(year) || null, journal: cleanTitle(journal), doi,
@@ -232,15 +251,64 @@ async function searchPreprintServer(q, from, to, server) {
 }
 
 
-const safeArticleUrl = value => {
-  try { const u = new URL(value); return u.protocol === 'https:' && !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/i.test(u.hostname) && !u.username && !u.password ? u : null; } catch { return null; }
-};
+function isPublicAddress(value) {
+  const address=value.toLowerCase(),family=isIP(address);
+  if(family===4){
+    const [a,b,c]=address.split('.').map(Number);
+    if(a===0||a===10||a===127||a>=224||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&(b===168||b===0&&c===0||b===0&&c===2)||a===100&&b>=64&&b<=127||a===198&&(b===18||b===19||b===51&&c===100)||a===203&&b===0&&c===113)return false;
+    return true;
+  }
+  if(family===6){
+    if(address==='::'||address==='::1'||/^f[cd]/.test(address)||/^fe[89ab]/.test(address)||/^ff/.test(address)||address.startsWith('2001:db8:'))return false;
+    if(address.startsWith('::ffff:')){const tail=address.slice(7);return isIP(tail)===4&&isPublicAddress(tail);}
+    return true;
+  }
+  return false;
+}
+async function publicAddress(hostname) {
+  const host=hostname.replace(/^\\[|\\]$/g,'');
+  if(isIP(host)) { if(!isPublicAddress(host))throw new Error('Only public article hosts can be checked.');return host; }
+  const answers=await Promise.allSettled([resolve4(host),resolve6(host)]);
+  const addresses=answers.filter(x=>x.status==='fulfilled').flatMap(x=>x.value);
+  if(!addresses.length||addresses.some(address=>!isPublicAddress(address)))throw new Error('The article host did not resolve only to public addresses.');
+  return addresses[0];
+}
+async function safeArticleUrl(value) {
+  try { const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password||(url.port&&url.port!=='443'))return null;const address=await publicAddress(url.hostname);return {url,address}; } catch { return null; }
+}
+function fetchPinnedArticle(url,address) {
+  return new Promise((resolve,reject)=>{
+    const request=https.request(url,{method:'GET',headers:{'User-Agent':'Chitragupt/1.0 (article metadata lookup)','Accept':'text/html,application/xhtml+xml'},lookup:(hostname,options,callback)=>callback(null,address,isIP(address))},response=>{
+      const status=response.statusCode||0;resolve({ok:status>=200&&status<300,status,headers:new Headers(response.headers),body:Readable.toWeb(response)});
+    });
+    request.setTimeout(12000,()=>request.destroy(new Error('Article page request timed out.')));
+    request.once('error',reject);request.end();
+  });
+}
+function explicitAuthorEmailPairs(source) {
+  const names=[],emails=[];
+  const attr=(tag,key)=>{const doubleQuoted=tag.match(new RegExp(key+'="([^"]*)"','i'));const singleQuoted=tag.match(new RegExp(key+"='([^']*)'",'i'));return doubleQuoted?.[1]??singleQuoted?.[1]??''};
+  for(const tag of source.match(/<meta\b[^>]*>/gi)||[]){
+    const key=(attr(tag,'name')||attr(tag,'property')).trim().toLowerCase(),value=attr(tag,'content').trim();if(!value)continue;
+    if(['citation_author','dc.creator','dc.creator.name'].includes(key))names.push(value);
+    if(['citation_author_email','author_email','dc.creator.email'].includes(key)){for(const match of value.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)||[])emails.push(match)}
+  }
+  const pairs=[];if(names.length&&names.length===emails.length)for(let i=0;i<names.length;i++)if(names[i].trim()&&emails[i])pairs.push({author:names[i].trim(),email:emails[i].toLowerCase()});
+  for(const block of source.matchAll(/<contrib\b[^>]*>([\s\S]*?)<\/contrib>/gi)){
+    const values=[...block[1].matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)].map(m=>m[0]);if(values.length!==1)continue;
+    const nameBlock=block[1].match(/<(?:string-name|name)\b[^>]*>([\s\S]*?)<\/(?:string-name|name)>/i);
+    let author=nameBlock?decodeXml(nameBlock[1].replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim()):'';
+    if(!author){const given=block[1].match(/<given-names\b[^>]*>([\s\S]*?)<\/given-names>/i),family=block[1].match(/<surname\b[^>]*>([\s\S]*?)<\/surname>/i);if(given&&family)author=decodeXml((given[1]+' '+family[1]).replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim())}
+    if(author)pairs.push({author,email:values[0].toLowerCase()});
+  }
+  const unique=new Map();for(const pair of pairs)unique.set(pair.email,pair);return [...unique.values()];
+}
 async function findPublicEmail(value, doi = '') {
-  let current = safeArticleUrl(value);
-  if (!current) throw new Error('Only public HTTPS article pages can be checked.');
+  let target = await safeArticleUrl(value);
+  if (!target) throw new Error('Only public HTTPS article pages can be checked.');
   for (let attempt = 0; attempt < 4; attempt++) {
-    const response = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Chitragupt/1.0 (article metadata lookup)', Accept: 'text/html,application/xhtml+xml' } });
-    if ([301,302,303,307,308].includes(response.status)) { const next = response.headers.get('location'); if (!next) break; current = safeArticleUrl(new URL(next, current).href); if (!current) throw new Error('Article page redirected outside public HTTPS.'); continue; }
+    const response = await fetchPinnedArticle(target.url,target.address);
+    if ([301,302,303,307,308].includes(response.status)) { const next = response.headers.get('location'); if (!next) break; target = await safeArticleUrl(new URL(next, target.url).href); if (!target) throw new Error('Article page redirected outside public HTTPS.'); continue; }
     if (!response.ok) throw new Error(`Article page returned ${response.status}.`);
     const type = response.headers.get('content-type') || '';
     if (!type.includes('text/html') && !type.includes('application/xhtml+xml')) throw new Error('The article link did not return an HTML page.');
@@ -256,8 +324,8 @@ async function findPublicEmail(value, doi = '') {
     for (const m of html.matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)) candidates.add(m[0]);
     for (const m of html.matchAll(/data-cfemail=["']([0-9a-f]+)["']/gi)) { const hex=m[1], key=parseInt(hex.slice(0,2),16); let email=''; for(let i=2;i<hex.length;i+=2) email+=String.fromCharCode(parseInt(hex.slice(i,i+2),16)^key); candidates.add(email); }
     const emails = [...candidates].map(x => x.replace(/^mailto:/i,'').trim()).filter(x => /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(x) && !/(sentry|tracking|analytics|telemetry|noreply|no-reply|bounce|mailer-daemon|mailgun|sendgrid|amazonses)/i.test(x.split('@').pop()));
-    const focused = emails.find(email => { const i = html.toLowerCase().indexOf(email.toLowerCase()); const area = html.slice(Math.max(0,i-700), i+700); return /correspond|author|email|e-mail/i.test(area); });
-    let usable = focused && emails.includes(focused) ? [focused] : emails;
+    let usable = emails;
+    let contacts = explicitAuthorEmailPairs(html);
     if (!usable.length && /^10\.\d{4,9}\/\S+$/i.test(doi)) {
       try {
         const lookup = new URL('https://www.ebi.ac.uk/europepmc/webservices/rest/search');
@@ -266,11 +334,12 @@ async function findPublicEmail(value, doi = '') {
         if (pmcid) {
           const xmlUrl = `https://www.ebi.ac.uk/europepmc/webservices/rest/${encodeURIComponent(pmcid)}/fullTextXML`;
           const xml = await (await withTimeout(xmlUrl, { headers: { Accept: 'application/xml,text/xml' } })).text();
+          contacts = explicitAuthorEmailPairs(xml);
           usable = [...xml.matchAll(/<(?:email|emailAddress)\b[^>]*>([\s\S]*?)<\/(?:email|emailAddress)>/gi)].map(m => m[1].replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').trim()).filter(x => /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(x) && !/(sentry|tracking|analytics|telemetry|noreply|no-reply|bounce|mailer-daemon|mailgun|sendgrid|amazonses)/i.test(x.split('@').pop()));
         }
       } catch {}
     }
-    return { email: [...new Set(usable.map(x => x.toLowerCase()))].join('; '), page: current.href };
+    return { email: [...new Set(usable.map(x => x.toLowerCase()))].join('; '), contacts, page: target.url.href };
   }
   throw new Error('Could not open the article page.');
 }
@@ -297,6 +366,7 @@ async function runSearch(params) {
   const to = Math.max(1777, Math.min(CURRENT_YEAR, Number(params.get('to')) || CURRENT_YEAR));
   const selected = new Set((params.get('sources') || 'PubMed,Europe PMC,OpenAlex,Crossref,MDPI').split(',').filter(Boolean));
   if (!q) throw new Error('Enter a search keyword.');
+  if (q.length > 300) throw new Error('Search text is too long. Use 300 characters or fewer.');
   if (from > to) throw new Error('The start year must be before the end year.');
   const tasks = [];
   if (selected.has('PubMed')) tasks.push({ name: 'PubMed', run: () => searchPubMed(q, from, to) });
@@ -346,20 +416,24 @@ const server = http.createServer(async (request, response) => {
   }
   if (url.pathname === '/api/search') {
     try {
+      enforceApiRate(request,'search',90,60000);
       const result = await runSearch(url.searchParams);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify(result));
     } catch (error) {
-      response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      response.writeHead(error.status||400, { 'Content-Type': 'application/json; charset=utf-8', ...(error.retryAfter?{'Retry-After':String(error.retryAfter)}:{}) });
       response.end(JSON.stringify({ error: error.message }));
     }
     return;
   }
   if (url.pathname === '/api/email' && request.method === 'GET') {
     try {
-      const result = await findPublicEmail(url.searchParams.get('url') || '', url.searchParams.get('doi') || '');
+      enforceApiRate(request,'email',600,300000);
+      const articleUrl=url.searchParams.get('url')||'',doi=url.searchParams.get('doi')||'';
+      if(articleUrl.length>4096||doi.length>200)throw new Error('The article address is too long.');
+      const result = await findPublicEmail(articleUrl,doi);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(result));
-    } catch (error) { response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); response.end(JSON.stringify({ error: error.message })); }
+    } catch (error) { response.writeHead(error.status||400, { 'Content-Type': 'application/json; charset=utf-8', ...(error.retryAfter?{'Retry-After':String(error.retryAfter)}:{}) }); response.end(JSON.stringify({ error: error.message })); }
     return;
   }
   if (url.pathname !== '/' && url.pathname !== '/index.html') {

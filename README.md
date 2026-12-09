@@ -13,7 +13,7 @@ There are no package installs. Set `PORT` to use another local port.
 
 ## Hostinger deployment
 
-The live Hostinger site is configured as PHP/HTML. The browser page calls `/api/search`, `/api/config`, and `/api/email`; `.htaccess` routes these paths to `api/index.php`, which requests scholarly metadata server-side and returns JSON. Keep the Git deployment scoped to `chitragupt.stemxmedia.com`; do not change other domains. Search and article email lookup do not require a database.
+The live Hostinger site is configured as PHP/HTML. The browser page calls `/api/search`, `/api/config`, and `/api/email`; `.htaccess` routes these paths to `api/index.php`, which requests scholarly metadata server-side and returns JSON. Keep the Git deployment scoped to `chitragupt.stemxmedia.com`; do not change other domains. Saved searches are stored in the current browser. Cross-device saved searches require user accounts and database-backed ownership, which are not configured in this release.
 
 The standalone uploaded-sheet Email checker has been removed. Article author email lookup and article-results filtering remain available. For local development, the Node.js server in this repository exposes the same API routes. In Hostinger, the PHP router provides those routes on the existing PHP/HTML site.
 
@@ -38,7 +38,7 @@ The interface includes these research services:
 - ScienceDirect: Elsevier Search API. Requires an API key and suitable entitlement.
 - Unpaywall: optional open-access route used during DOI email lookup. Requires a contact email.
 
-The app removes duplicate records across selected services using DOI, then normalized title, publication year, and first author. A search batch can collect up to 500 records across selected sources. Results can be paged at 50, 100, or 500 rows. Some sources have smaller service limits, or require keys and publisher access. API keys are never stored in the browser or committed to the repository.
+The app removes duplicate records across selected services using DOI, then normalized title, publication year, and first author. A search batch can collect up to 500 records across selected sources. Results can be paged at 50, 100, or 500 rows. Remaining provider counts are estimates because different sources can contain overlapping records. Some sources have smaller service limits, or require keys and publisher access. API keys are never stored in the browser or committed to the repository.
 
 ### Configure optional API keys
 
@@ -56,7 +56,9 @@ Without a required key, the source remains visible and is marked as needing a ke
 
 ## Article email lookup
 
-Use **Check article page** on a row to check the linked public article page's HTML for published contact metadata: author-email meta tags, `mailto:` links, JATS email elements, and email text in page source. It does not guess addresses. Publishers may omit or block these details, so some checks will return no email. Results found this way are included in the CSV.
+Article email lookup checks public article pages and open full text. It returns every valid public email address it finds. An author name is shown beside an email only when the publisher's metadata explicitly links them; otherwise the email is retained with the author field blank. The app does not infer names from email text. Publisher blocks, missing metadata, and access limits can leave an article without a public email.
+
+Article lookup accepts public HTTPS pages only and pins the checked host to a public IP address. Cross-origin API calls are disabled. Search endpoints allow up to 90 requests per IP per minute, and article email lookup allows up to 600 per IP every five minutes. Both servers coordinate provider request pacing. Successful source API responses are cached for ten minutes. CSV values that could be read as spreadsheet formulas are exported as text.
 
 ## Coverage
 
