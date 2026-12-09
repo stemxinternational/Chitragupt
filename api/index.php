@@ -71,11 +71,23 @@ function countries_from_affiliations(array $texts) {
 }
 function query_url(string $base, array $params) { return $base . '?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986); }
 function y_of($value) { if (preg_match('/\b(1[5-9]\d{2}|20\d{2})\b/', (string)$value, $m)) return (int)$m[1]; return null; }
-function authors(array $people) {
-    $out=[];$seen=[]; foreach ($people as $p) { if (is_string($p)) $n=trim($p); else $n=trim(($p['given']??'').' '.($p['family']??'').' '.($p['suffix']??'')) ?: ($p['name']??$p['fullName']??'');$key=strtolower($n); if ($n!==''&&!isset($seen[$key])) {$out[]=$n;$seen[$key]=true;} } return $out;
+function source_author_name($person): string {
+    if(is_string($person))return trim($person);
+    if(!is_array($person))return '';
+    $given=trim((string)($person['given']??$person['givenName']??$person['firstName']??$person['first_name']??''));
+    $family=trim((string)($person['family']??$person['familyName']??$person['lastName']??$person['last_name']??$person['surname']??''));
+    $suffix=trim((string)($person['suffix']??$person['nameSuffix']??''));
+    $structured=trim($given.' '.$family.($suffix!==''?' '.$suffix:''));
+    $full=trim((string)($person['fullName']??$person['full_name']??$person['display_name']??$person['displayName']??$person['CollectiveName']??$person['collectiveName']??''));
+    if($structured!==''&&($full===''||strlen($structured)>=strlen($full)))return $structured;
+    if($full!=='')return $full;
+    return trim((string)($person['name']??$person['$']??$person['creatorName']??''));
+}
+function authors(array $people): array {
+    $out=[];$seen=[];foreach($people as $person){$name=source_author_name($person);$key=strtolower($name);if($name!==''&&!isset($seen[$key])){$out[]=$name;$seen[$key]=true;}}return $out;
 }
 function author_list_score(array $people): int {
-    $score=0; foreach($people as $person){preg_match_all('/[\p{L}\p{N}]/u',(string)$person,$letters);$score+=count($letters[0]);} return $score;
+    $score=0;foreach($people as $person){preg_match_all('/[\p{L}\p{N}]/u',(string)$person,$letters);$score+=count($letters[0]);}return $score;
 }
 function prefer_complete_authors(array $current,array $candidate): bool {
     if(count($candidate)!==count($current))return count($candidate)>count($current);
@@ -93,9 +105,7 @@ function pubmed_full_author_names(array $ids): array {
         foreach($document->PubmedArticle as $article){
             $id=trim((string)$article->MedlineCitation->PMID);$names=[];
             foreach($article->MedlineCitation->Article->AuthorList->Author as $author){
-                $collective=trim((string)$author->CollectiveName);
-                $given=trim((string)$author->ForeName);$family=trim((string)$author->LastName);$suffix=trim((string)$author->Suffix);
-                $name=$collective!==''?$collective:trim($given.' '.$family.($suffix!==''?' '.$suffix:''));
+                $name=source_author_name(['given'=>(string)$author->ForeName,'family'=>(string)$author->LastName,'suffix'=>(string)$author->Suffix,'fullName'=>(string)$author->CollectiveName]);
                 if($name!=='')$names[]=$name;
             }
             if($id!==''&&$names)$byId[$id]=$names;
@@ -121,7 +131,7 @@ function pubmed(string $q,int $from,int $to,int $offset=0,int $limit=100) {
 }
 function europe_pmc(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS; $d=request_json(query_url('https://www.ebi.ac.uk/europepmc/webservices/rest/search',['query'=>"($q) AND FIRST_PDATE:[$from-01-01 TO $to-12-31]",'format'=>'json','page'=>intdiv($offset,$limit)+1,'pageSize'=>$limit,'resultType'=>'core']));$SOURCE_TOTALS['Europe PMC']=(int)($d['hitCount']??0);$out=[];
-    foreach(($d['resultList']['result']??[]) as $x){$aa=$x['authorList']['author']??[];if(!is_array($aa))$aa=[];if(isset($aa['fullName'])||isset($aa['firstName']))$aa=[$aa];$people=array_map(function($a){return isset($a['fullName'])?$a['fullName']:trim((isset($a['firstName'])?$a['firstName']:'').' '.(isset($a['lastName'])?$a['lastName']:''));}, $aa);if(!$people&&!empty($x['authorString']))$people=preg_split('/\s*,\s*/',$x['authorString']);
+    foreach(($d['resultList']['result']??[]) as $x){$aa=$x['authorList']['author']??[];if(!is_array($aa))$aa=[];if(isset($aa['fullName'])||isset($aa['firstName']))$aa=[$aa];$people=$aa;if(!$people&&!empty($x['authorString']))$people=preg_split('/\s*,\s*/',$x['authorString']);
         $url=!empty($x['pmid'])?'https://europepmc.org/article/MED/'.$x['pmid']:(!empty($x['pmcid'])?'https://europepmc.org/article/PMC/'.$x['pmcid']:'');
         $r=record($x['title']??'',$people,'Europe PMC',$x['firstPublicationDate']??$x['pubYear']??'',$x['journalTitle']??'',$x['doi']??'',$url);$affiliations=[];foreach($aa as $author){$details=$author['authorAffiliationDetailsList']['authorAffiliation']??[];if(is_array($details)&&isset($details['affiliation']))$details=[$details];foreach($details as $detail){if(is_string($detail))$affiliations[]=$detail;elseif(is_array($detail)&&!empty($detail['affiliation']))$affiliations[]=$detail['affiliation'];}}$r['countries']=countries_from_affiliations($affiliations);$out[]=$r;}
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
@@ -141,7 +151,7 @@ function sciencedirect_search(string $q,int $from,int $to,int $offset=0,int $lim
     $SOURCE_TOTALS['ScienceDirect']=(int)($results['opensearch:totalResults']??count($entries));$out=[];
     foreach($entries as $entry){
         $people=$entry['authors']['author']??$entry['dc:creator']??[];if(!is_array($people))$people=[$people];$names=[];
-        foreach($people as $person){if(is_array($person))$names[]=$person['$']??$person['name']??$person['fullName']??'';else $names[]=(string)$person;}
+        foreach($people as $person)$names[]=source_author_name($person);
         $doi=trim((string)($entry['prism:doi']??''));if(!$doi&&preg_match('/^DOI:\s*(.+)$/i',(string)($entry['dc:identifier']??''),$m))$doi=trim($m[1]);
         $url='';$links=$entry['link']??[];if(isset($links['@ref']))$links=[$links];foreach($links as $link)if(($link['@ref']??'')==='scidir'){$url=$link['@href']??'';break;}
         if(!$url)$url=$entry['prism:url']??($doi?'https://doi.org/'.$doi:'');
@@ -156,12 +166,12 @@ function crossref(string $q,int $from,int $to,int $offset=0,int $limit=100,bool 
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function semanticscholar(string $q,int $from,int $to,int $offset=0,int $limit=100) {
-    global $SOURCE_TOTALS; $out=[];$heads=[];if(getenv('SEMANTIC_SCHOLAR_API_KEY'))$heads[]='x-api-key: '.getenv('SEMANTIC_SCHOLAR_API_KEY');$chunk=min(100,$limit);for($skip=0;$skip<$limit;$skip+=$chunk){$url=query_url('https://api.semanticscholar.org/graph/v1/paper/search',['query'=>$q,'year'=>"$from-$to",'offset'=>$offset+$skip,'limit'=>$chunk,'fields'=>'title,authors,year,venue,externalIds,url']);$d=request_json($url,$heads);$SOURCE_TOTALS['Semantic Scholar']=(int)($d['total']??0);foreach(($d['data']??[]) as $x){$people=array_column($x['authors']??[],'name');$doi=$x['externalIds']['DOI']??'';$out[]=record($x['title']??'',$people,'Semantic Scholar',$x['year']??null,$x['venue']??'',$doi,$x['url']??'');}if(count($d['data']??[])<$chunk)break;}return $out;
+    global $SOURCE_TOTALS; $out=[];$heads=[];if(getenv('SEMANTIC_SCHOLAR_API_KEY'))$heads[]='x-api-key: '.getenv('SEMANTIC_SCHOLAR_API_KEY');$chunk=min(100,$limit);for($skip=0;$skip<$limit;$skip+=$chunk){$url=query_url('https://api.semanticscholar.org/graph/v1/paper/search',['query'=>$q,'year'=>"$from-$to",'offset'=>$offset+$skip,'limit'=>$chunk,'fields'=>'title,authors,year,venue,externalIds,url']);$d=request_json($url,$heads);$SOURCE_TOTALS['Semantic Scholar']=(int)($d['total']??0);foreach(($d['data']??[]) as $x){$people=$x['authors']??[];$doi=$x['externalIds']['DOI']??'';$out[]=record($x['title']??'',$people,'Semantic Scholar',$x['year']??null,$x['venue']??'',$doi,$x['url']??'');}if(count($d['data']??[])<$chunk)break;}return $out;
 }
 function openaire(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS; $d=request_json(query_url('https://api.openaire.eu/graph/v4/research-products',['search'=>$q,'filter'=>"type:publication,fromPublicationYear:$from,toPublicationYear:$to",'page'=>intdiv($offset,$limit)+1,'page_size'=>$limit]));$out=[];
     $SOURCE_TOTALS['OpenAIRE']=(int)($d['header']['total']??$d['total']??count($d['results']??[]));
-    foreach(($d['results']??[]) as $x){$ids=array_merge($x['pids']??[],$x['identifiers']??[]);$doi='';foreach($ids as $id)if(strtolower($id['scheme']??$id['type']??'')==='doi'){$doi=$id['value']??'';break;}$people=[];foreach(($x['authors']??$x['contributors']??[]) as $a)$people[]=$a['fullName']??$a['name']??'';$link=$x['instances'][0]['urls'][0]??'';
+    foreach(($d['results']??[]) as $x){$ids=array_merge($x['pids']??[],$x['identifiers']??[]);$doi='';foreach($ids as $id)if(strtolower($id['scheme']??$id['type']??'')==='doi'){$doi=$id['value']??'';break;}$people=[];foreach(($x['authors']??$x['contributors']??[]) as $a)$people[]=$a;$link=$x['instances'][0]['urls'][0]??'';
         $r=record($x['mainTitle']??$x['title']['value']??$x['title']??'',$people,'OpenAIRE',$x['publicationDate']??$x['date']??$x['year']??null,$x['journal']['name']??$x['venue']??$x['publisher']??'',$doi,$link);$affiliations=[];foreach(($x['authors']??[]) as $author)foreach(($author['affiliations']??[]) as $affiliation){if(is_string($affiliation))$affiliations[]=$affiliation;elseif(is_array($affiliation))$affiliations[]=$affiliation['name']??$affiliation['affiliation']??'';}$r['countries']=countries_from_affiliations($affiliations);$out[]=$r;}
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
@@ -215,22 +225,22 @@ function biorxiv_search(string $q,int $from,int $to,int $offset=0,int $limit=100
 }
 function doaj_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS;$page=max(1,intdiv($offset,max(1,min(100,$limit)))+1);$pageSize=max(1,min(100,$limit));$term=$q.' AND bibjson.year:['.$from.' TO '.$to.']';$data=request_json('https://doaj.org/api/v4/search/articles/'.rawurlencode($term).'?'.http_build_query(['page'=>$page,'pageSize'=>$pageSize],'','&',PHP_QUERY_RFC3986));$rows=$data['results']??[];$SOURCE_TOTALS['DOAJ']=(int)($data['total']??$data['count']??count($rows));$out=[];
-    foreach($rows as $item){$x=$item['bibjson']??$item;$ids=$x['identifier']??[];if(!is_array($ids))$ids=[];$doi='';foreach($ids as $id)if(strtolower($id['type']??'')==='doi'){$doi=$id['id']??'';break;}$people=[];foreach(($x['author']??[]) as $person)$people[]=$person['name']??'';$links=$x['link']??[];$url='';foreach($links as $link)if(in_array(strtolower($link['type']??''),['fulltext','full text','fulltext_pdf','html'],true)){$url=$link['url']??'';if($url)break;}$journal=$x['journal']??[];$out[]=record($x['title']??'',$people,'DOAJ',$x['year']??null,$journal['title']??'',$doi,$url?:($doi?'https://doi.org/'.$doi:''));}
+    foreach($rows as $item){$x=$item['bibjson']??$item;$ids=$x['identifier']??[];if(!is_array($ids))$ids=[];$doi='';foreach($ids as $id)if(strtolower($id['type']??'')==='doi'){$doi=$id['id']??'';break;}$people=[];foreach(($x['author']??[]) as $person)$people[]=$person;$links=$x['link']??[];$url='';foreach($links as $link)if(in_array(strtolower($link['type']??''),['fulltext','full text','fulltext_pdf','html'],true)){$url=$link['url']??'';if($url)break;}$journal=$x['journal']??[];$out[]=record($x['title']??'',$people,'DOAJ',$x['year']??null,$journal['title']??'',$doi,$url?:($doi?'https://doi.org/'.$doi:''));}
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function core_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS;$key=getenv('CORE_API_KEY');if(!$key)throw new RuntimeException('CORE requires an API key. Configure CORE_API_KEY.');$url=query_url('https://api.core.ac.uk/v3/search/outputs',['q'=>$q.' AND yearPublished:['.$from.' TO '.$to.']','limit'=>max(1,min(100,$limit)),'offset'=>$offset]);$data=request_json($url,['Authorization: Bearer '.$key]);$rows=$data['results']??[];$SOURCE_TOTALS['CORE']=(int)($data['totalHits']??$data['total']??count($rows));$out=[];
-    foreach($rows as $x){$people=[];foreach(($x['authors']??[]) as $person)$people[]=is_string($person)?$person:($person['name']??$person['fullName']??'');$doi='';foreach(($x['identifiers']??[]) as $id)if(strtolower($id['type']??'')==='doi'){$doi=$id['identifier']??'';break;}$doi=$doi?:($x['doi']??'');$email=implode('; ',email_candidates((string)($x['fullText']??'')));$out[]=record($x['title']??'',$people,'CORE',$x['yearPublished']??$x['year']??null,$x['journals'][0]['title']??$x['publisher']??'',$doi,$x['downloadUrl']??$x['sourceFulltextUrls'][0]??$x['doi']??'');$out[count($out)-1]['email']=$email;}
+    foreach($rows as $x){$people=[];foreach(($x['authors']??[]) as $person)$people[]=$person;$doi='';foreach(($x['identifiers']??[]) as $id)if(strtolower($id['type']??'')==='doi'){$doi=$id['identifier']??'';break;}$doi=$doi?:($x['doi']??'');$email=implode('; ',email_candidates((string)($x['fullText']??'')));$out[]=record($x['title']??'',$people,'CORE',$x['yearPublished']??$x['year']??null,$x['journals'][0]['title']??$x['publisher']??'',$doi,$x['downloadUrl']??$x['sourceFulltextUrls'][0]??$x['doi']??'');$out[count($out)-1]['email']=$email;}
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function datacite_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS,$SOURCE_CONSUMED;$page=max(1,intdiv($offset,max(1,min(100,$limit)))+1);$pageSize=max(1,min(100,$limit));$query='('.$q.') AND publicationYear:['.$from.' TO '.$to.']';$url=query_url('https://api.datacite.org/dois',['query'=>$query,'page[size]'=>$pageSize,'page[number]'=>$page]);$data=request_json($url);$rows=$data['data']??[];$SOURCE_CONSUMED['DataCite']=count($rows);$SOURCE_TOTALS['DataCite']=(int)($data['meta']['total']??count($rows));$out=[];
-    foreach($rows as $row){$x=$row['attributes']??[];$type=strtolower($x['types']['resourceTypeGeneral']??'');if($type&&!preg_match('/journal.?article|preprint|conference.?paper|text/',$type))continue;$people=[];foreach(($x['creators']??[]) as $person)$people[]=$person['name']??trim(($person['givenName']??'').' '.($person['familyName']??''));$out[]=record($x['titles'][0]['title']??'',$people,'DataCite',$x['publicationYear']??null,$x['publisher']??'',$row['id']??'',$x['url']??'');}
+    foreach($rows as $row){$x=$row['attributes']??[];$type=strtolower($x['types']['resourceTypeGeneral']??'');if($type&&!preg_match('/journal.?article|preprint|conference.?paper|text/',$type))continue;$people=[];foreach(($x['creators']??[]) as $person)$people[]=$person;$out[]=record($x['titles'][0]['title']??'',$people,'DataCite',$x['publicationYear']??null,$x['publisher']??'',$row['id']??'',$x['url']??'');}
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function zenodo_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS,$SOURCE_CONSUMED;$page=max(1,intdiv($offset,25)+1);$size=max(1,min(25,$limit));$data=request_json(query_url('https://zenodo.org/api/records/',['q'=>$q,'type'=>'Publication','page'=>$page,'size'=>$size,'sort'=>'mostrecent']));$hits=$data['hits']??[];$rows=$hits['hits']??[];$SOURCE_CONSUMED['Zenodo']=count($rows);$total=$hits['total']['value']??$hits['total']??count($rows);$SOURCE_TOTALS['Zenodo']=(int)$total;$out=[];
-    foreach($rows as $row){$x=$row['metadata']??[];$year=y_of($x['publication_date']??$x['imprint']['date']??'');if($year&&($year<$from||$year>$to))continue;$people=[];foreach(($x['creators']??[]) as $person)$people[]=$person['name']??'';$doi=$x['doi']??'';$out[]=record($x['title']??'',$people,'Zenodo',$year,$x['journal_title']??$x['journal']['title']??'',$doi,$row['links']['html']??$x['url']??'');}
+    foreach($rows as $row){$x=$row['metadata']??[];$year=y_of($x['publication_date']??$x['imprint']['date']??'');if($year&&($year<$from||$year>$to))continue;$people=[];foreach(($x['creators']??[]) as $person)$people[]=$person;$doi=$x['doi']??'';$out[]=record($x['title']??'',$people,'Zenodo',$year,$x['journal_title']??$x['journal']['title']??'',$doi,$row['links']['html']??$x['url']??'');}
     return array_values(array_filter($out,function($r){return $r['title']!=='';}));
 }
 function plos_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
