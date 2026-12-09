@@ -371,7 +371,7 @@ function remember_article_contacts(string $source,string $articleUrl=''): void {
 function article_email_result(array $emails,string $page): array {
     global $ARTICLE_EMAIL_CONTACTS;
     $emails=array_values(array_unique(array_map('strtolower',$emails)));
-    $contacts=[];foreach($ARTICLE_EMAIL_CONTACTS as $email=>$pair)if(in_array($email,$emails,true))$contacts[]=$pair;
+    $contacts=[];foreach($emails as $email)if(isset($ARTICLE_EMAIL_CONTACTS[$email]))$contacts[]=$ARTICLE_EMAIL_CONTACTS[$email];
     return ['email'=>implode('; ',$emails),'contacts'=>$contacts,'page'=>$page];
 }
 function article_email(string $value,string $doi='',array $authors=[]) {
