@@ -15,6 +15,10 @@ const SEMANTIC_SCHOLAR_KEY = process.env.SEMANTIC_SCHOLAR_API_KEY || '';
 const OPENALEX_API_KEY = process.env.OPENALEX_API_KEY || '';
 const CORE_API_KEY = process.env.CORE_API_KEY || '';
 const PLOS_API_KEY = process.env.PLOS_API_KEY || '';
+const PUBAG_API_KEY = process.env.PUBAG_API_KEY || '';
+const NASA_ADS_API_TOKEN = process.env.NASA_ADS_API_TOKEN || '';
+const IEEE_XPLORE_API_KEY = process.env.IEEE_XPLORE_API_KEY || '';
+const SPRINGER_NATURE_API_KEY = process.env.SPRINGER_NATURE_API_KEY || '';
 const UNPAYWALL_EMAIL = process.env.UNPAYWALL_EMAIL || '';
 const CHITRAGUPT_CONTACT_EMAIL = process.env.CHITRAGUPT_CONTACT_EMAIL || '';
 const providerNextAt = new Map();
@@ -108,9 +112,11 @@ async function searchEuropePmc(q, from, to) {
 }
 
 async function searchOpenAlex(q, from, to) {
-  if (!OPENALEX_API_KEY) throw new Error('OpenAlex requires a free API key. Configure OPENALEX_API_KEY.');
   const url = new URL('https://api.openalex.org/works');
-  url.search = new URLSearchParams({ search: q, api_key: OPENALEX_API_KEY, filter: `from_publication_date:${from}-01-01,to_publication_date:${to}-12-31`, per_page: String(MAX_PER_SOURCE), select: 'id,doi,title,publication_year,authorships,primary_location,best_oa_location' }).toString();
+  const params = { search: q, filter: 'from_publication_date:' + from + '-01-01,to_publication_date:' + to + '-12-31', per_page: String(MAX_PER_SOURCE), select: 'id,doi,title,publication_year,authorships,primary_location,best_oa_location' };
+  if (OPENALEX_API_KEY) params.api_key = OPENALEX_API_KEY;
+  if (CHITRAGUPT_CONTACT_EMAIL) params.mailto = CHITRAGUPT_CONTACT_EMAIL;
+  url.search = new URLSearchParams(params).toString();
   const rows = (await getJSON(url)).results || [];
   return rows.map(item => formatRecord({ title: item.title, authors: item.authorships?.map(a => a.author?.display_name), source: 'OpenAlex', year: item.publication_year, journal: item.primary_location?.source?.display_name, doi: item.doi, url: item.doi || item.best_oa_location?.landing_page_url || item.best_oa_location?.pdf_url || item.primary_location?.landing_page_url || item.id })).filter(r => r.title);
 }
@@ -237,6 +243,134 @@ async function searchPlos(q, from, to) {
     const articleUrl = `https://journals.plos.org/${journal}/article?id=${encodeURIComponent(item.id || '')}`;
     return formatRecord({ title: item.title_display, authors: item.author_display, source: 'PLOS', year: yearOf(item.publication_date), journal, doi: item.id, url: articleUrl });
   }).filter(x => x.title);
+}
+
+
+
+async function searchEric(q, from, to) {
+  const quoted = q.replace(/["\\]/g, '\\async function searchPreprintServer(q, from, to, server) {');
+  const search = '(title:"' + quoted + '" OR description:"' + quoted + '") AND publicationdateyear:[' + from + ' TO ' + to + ']';
+  const url = new URL('https://api.ies.ed.gov/eric/');
+  url.search = new URLSearchParams({ search, format: 'json', rows: String(MAX_PER_SOURCE), start: '0' }).toString();
+  const data = await getJSON(url);
+  const response = data.response || data;
+  const docs = response.docs || data.docs || [];
+  return docs.map(item => {
+    const authors = Array.isArray(item.author) ? item.author : (item.author ? [item.author] : []);
+    const id = item.id || item.documentid || '';
+    const articleUrl = Array.isArray(item.url) ? item.url[0] : item.url;
+    return formatRecord({ title: item.title, authors, source: 'ERIC', year: item.publicationdateyear || item.publicationDateYear || item.year, journal: item.source || item.publicationtype || 'ERIC record', doi: item.doi || '', url: articleUrl || (id ? 'https://eric.ed.gov/?id=' + encodeURIComponent(id) : '') });
+  }).filter(record => record.title && (!record.year || (record.year >= from && record.year <= to)));
+}
+
+async function searchDblp(q, from, to) {
+  const url = new URL('https://dblp.org/search/publ/api');
+  url.search = new URLSearchParams({ q, format: 'json', h: String(Math.min(1000, Math.max(MAX_PER_SOURCE, 100))), f: '0', c: '0' }).toString();
+  const data = await getJSON(url);
+  const hits = data.result?.hits || {};
+  const rows = hits.hit || [];
+  const items = Array.isArray(rows) ? rows : [rows];
+  return items.map(hit => {
+    const info = hit.info || hit;
+    let authors = info.authors?.author || [];
+    if (!Array.isArray(authors)) authors = [authors];
+    authors = authors.map(author => typeof author === 'string' ? author : author?.text || author?.['#text'] || author?.name || '');
+    const doi = typeof info.doi === 'string' ? info.doi : '';
+    return formatRecord({ title: info.title, authors, source: 'DBLP', year: yearOf(info.year), journal: info.venue || info.journal || info.booktitle || '', doi, url: info.url || info.ee || (info.key ? 'https://dblp.org/rec/' + info.key + '.html' : '') });
+  }).filter(record => record.title && record.year && record.year >= from && record.year <= to);
+}
+
+async function searchInspireHep(q, from, to) {
+  const url = new URL('https://inspirehep.net/api/literature');
+  const query = '(' + q + ') AND earliest_date:[' + from + '-01-01 TO ' + to + '-12-31]';
+  url.search = new URLSearchParams({ q: query, size: String(Math.min(100, MAX_PER_SOURCE)), page: '1', sort: 'mostrecent', fields: 'titles,authors.full_name,dois.value,publication_info,earliest_date,preprint_date,arxiv_eprints.value' }).toString();
+  const data = await getJSON(url);
+  const hits = data.hits || {};
+  return (hits.hits || []).map(hit => {
+    const metadata = hit.metadata || {};
+    const title = metadata.titles?.[0]?.title || metadata.titles?.[0]?.source || '';
+    const authors = (metadata.authors || []).map(author => author.full_name || author.name || '');
+    const doi = metadata.dois?.[0]?.value || '';
+    const publication = metadata.publication_info?.[0] || {};
+    const arxiv = metadata.arxiv_eprints?.[0]?.value || '';
+    const year = yearOf(metadata.earliest_date || metadata.preprint_date || publication.year);
+    const articleUrl = doi ? doiUrl(doi) : (arxiv ? 'https://arxiv.org/abs/' + arxiv : 'https://inspirehep.net/literature/' + hit.id);
+    return formatRecord({ title, authors, source: 'INSPIRE-HEP', year, journal: publication.journal_title || 'INSPIRE literature', doi, url: articleUrl });
+  }).filter(record => record.title);
+}
+
+async function searchOsti(q, from, to) {
+  const url = new URL('https://www.osti.gov/api/v1/records');
+  url.search = new URLSearchParams({ q, publication_date_start: '01/01/' + from, publication_date_end: '12/31/' + to, rows: String(Math.min(100, MAX_PER_SOURCE)), page: '1', sort: 'publication_date', order: 'desc' }).toString();
+  const data = await getJSON(url);
+  const rows = Array.isArray(data) ? data : (data.records || data.results || []);
+  return rows.map(item => {
+    let authors = item.authors || item.author || [];
+    if (!Array.isArray(authors)) authors = [authors];
+    authors = authors.map(author => typeof author === 'string' ? author : author?.name || author?.full_name || '');
+    const id = item.osti_id || item.id || '';
+    const doi = item.doi || '';
+    const year = yearOf(item.publication_date || item.date || item.year);
+    return formatRecord({ title: item.title, authors, source: 'OSTI.gov', year, journal: item.journal_name || item.publication_name || item.publisher || '', doi, url: item.url || item.landing_page_url || (id ? 'https://www.osti.gov/biblio/' + encodeURIComponent(id) : doiUrl(doi)) });
+  }).filter(record => record.title && (!record.year || (record.year >= from && record.year <= to)));
+}
+
+async function searchPubAg(q, from, to) {
+  if (!PUBAG_API_KEY) throw new Error('PubAg requires a Data.gov API key. Configure PUBAG_API_KEY.');
+  const url = new URL('https://pubagapi.nal.usda.gov/rest/search');
+  url.search = new URLSearchParams({ query: q, _format: 'json', page: '1', items_per_page: String(Math.min(100, Math.max(10, MAX_PER_SOURCE))) }).toString();
+  const data = await getJSON(url, { headers: { 'X-Api-Key': PUBAG_API_KEY, Accept: 'application/json' } });
+  return (data.results || []).map(item => {
+    let authors = item.author || [];
+    if (!Array.isArray(authors)) authors = [authors];
+    const doi = item.doi || '';
+    const year = yearOf(item.publication_year || item.date);
+    return formatRecord({ title: item.title, authors, source: 'PubAg', year, journal: item.journal_name || item.publisher || '', doi, url: item.url || item.handle_url || item.pmid_url || doiUrl(doi) });
+  }).filter(record => record.title && (!record.year || (record.year >= from && record.year <= to)));
+}
+
+async function searchNasaAds(q, from, to) {
+  if (!NASA_ADS_API_TOKEN) throw new Error('NASA ADS requires an API token. Configure NASA_ADS_API_TOKEN.');
+  const url = new URL('https://api.adsabs.harvard.edu/v1/search/query');
+  url.search = new URLSearchParams({ q: '(' + q + ') AND year:[' + from + ' TO ' + to + ']', fl: 'title,author,pubdate,doi,bibcode,pub', rows: String(Math.min(100, MAX_PER_SOURCE)), start: '0' }).toString();
+  const data = await getJSON(url, { headers: { Authorization: 'Bearer ' + NASA_ADS_API_TOKEN } });
+  const response = data.response || {};
+  return (response.docs || []).map(item => {
+    const dois = Array.isArray(item.doi) ? item.doi : (item.doi ? [item.doi] : []);
+    const bibcode = item.bibcode || '';
+    return formatRecord({ title: Array.isArray(item.title) ? item.title[0] : item.title, authors: item.author || [], source: 'NASA ADS', year: yearOf(item.pubdate), journal: item.pub || '', doi: dois[0] || '', url: bibcode ? 'https://ui.adsabs.harvard.edu/abs/' + encodeURIComponent(bibcode) + '/abstract' : doiUrl(dois[0]) });
+  }).filter(record => record.title);
+}
+
+async function searchIeeeXplore(q, from, to) {
+  if (!IEEE_XPLORE_API_KEY) throw new Error('IEEE Xplore requires an API key. Configure IEEE_XPLORE_API_KEY.');
+  const url = new URL('https://ieeexploreapi.ieee.org/api/v1/search/articles');
+  url.search = new URLSearchParams({ apikey: IEEE_XPLORE_API_KEY, format: 'json', querytext: q, start_year: String(from), end_year: String(to), max_records: String(Math.min(200, MAX_PER_SOURCE)), start_record: '1' }).toString();
+  const data = await getJSON(url);
+  return (data.articles || []).map(item => {
+    let authors = item.authors?.authors || item.authors || [];
+    if (!Array.isArray(authors)) authors = [authors];
+    authors = authors.map(author => typeof author === 'string' ? author : author?.full_name || author?.fullName || author?.name || '');
+    const doi = item.doi || '';
+    return formatRecord({ title: item.title || item.article_title, authors, source: 'IEEE Xplore', year: item.publication_year || item.publicationYear, journal: item.publication_title || item.publicationTitle || '', doi, url: item.html_url || item.pdf_url || doiUrl(doi) });
+  }).filter(record => record.title);
+}
+
+async function searchSpringerNature(q, from, to) {
+  if (!SPRINGER_NATURE_API_KEY) throw new Error('Springer Nature requires an API key. Configure SPRINGER_NATURE_API_KEY.');
+  const url = new URL('https://api.springernature.com/meta/v2/json');
+  const quoted = q.replace(/"/g, '\\"');
+  url.search = new URLSearchParams({ api_key: SPRINGER_NATURE_API_KEY, q: 'keyword:"' + quoted + '" AND date:[' + from + '-01-01 TO ' + to + '-12-31]', s: '1', p: String(Math.min(100, MAX_PER_SOURCE)) }).toString();
+  const data = await getJSON(url);
+  return (data.records || []).map(item => {
+    let authors = item.creator || item.creators || [];
+    if (!Array.isArray(authors)) authors = [authors];
+    authors = authors.map(author => typeof author === 'string' ? author : author?.creator || author?.name || '');
+    const doi = item.doi || '';
+    const urls = item.url || [];
+    const articleUrl = Array.isArray(urls) ? (urls.find(link => link.format === 'html')?.value || urls[0]?.value || '') : urls;
+    return formatRecord({ title: item.title, authors, source: 'Springer Nature', year: yearOf(item.publicationDate || item.onlineDate || item.printDate), journal: item.journalTitle || item.publicationName || item.bookTitle || '', doi, url: articleUrl || doiUrl(doi) });
+  }).filter(record => record.title);
 }
 
 async function searchPreprintServer(q, from, to, server) {
@@ -376,6 +510,14 @@ async function runSearch(params) {
   if (from > to) throw new Error('The start year must be before the end year.');
   const tasks = [];
   if (selected.has('PubMed')) tasks.push({ name: 'PubMed', run: () => searchPubMed(q, from, to) });
+  if (selected.has('ERIC')) tasks.push({ name: 'ERIC', run: () => searchEric(q, from, to) });
+  if (selected.has('DBLP')) tasks.push({ name: 'DBLP', run: () => searchDblp(q, from, to) });
+  if (selected.has('INSPIRE-HEP')) tasks.push({ name: 'INSPIRE-HEP', run: () => searchInspireHep(q, from, to) });
+  if (selected.has('OSTI.gov')) tasks.push({ name: 'OSTI.gov', run: () => searchOsti(q, from, to) });
+  if (selected.has('PubAg')) tasks.push({ name: 'PubAg', run: () => searchPubAg(q, from, to) });
+  if (selected.has('NASA ADS')) tasks.push({ name: 'NASA ADS', run: () => searchNasaAds(q, from, to) });
+  if (selected.has('IEEE Xplore')) tasks.push({ name: 'IEEE Xplore', run: () => searchIeeeXplore(q, from, to) });
+  if (selected.has('Springer Nature')) tasks.push({ name: 'Springer Nature', run: () => searchSpringerNature(q, from, to) });
   if (selected.has('Europe PMC')) tasks.push({ name: 'Europe PMC', run: () => searchEuropePmc(q, from, to) });
   if (selected.has('OpenAlex')) tasks.push({ name: 'OpenAlex', run: () => searchOpenAlex(q, from, to) });
   if (selected.has('Crossref') || selected.has('MDPI')) tasks.push({ name: 'Crossref', run: () => searchCrossref(q, from, to, selected.has('MDPI')) });
@@ -417,7 +559,7 @@ const server = http.createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${HOST}:${PORT}`);
   if (url.pathname === '/api/config') {
     response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    response.end(JSON.stringify({ scienceDirectEnabled: Boolean(ELSEVIER_KEY), openAlexEnabled: Boolean(OPENALEX_API_KEY), coreEnabled: Boolean(CORE_API_KEY), plosEnabled: Boolean(PLOS_API_KEY), unpaywallEnabled: Boolean(UNPAYWALL_EMAIL) }));
+    response.end(JSON.stringify({ scienceDirectEnabled: Boolean(ELSEVIER_KEY), openAlexEnabled: true, coreEnabled: Boolean(CORE_API_KEY), plosEnabled: Boolean(PLOS_API_KEY), pubAgEnabled: Boolean(PUBAG_API_KEY), nasaAdsEnabled: Boolean(NASA_ADS_API_TOKEN), ieeeXploreEnabled: Boolean(IEEE_XPLORE_API_KEY), springerNatureEnabled: Boolean(SPRINGER_NATURE_API_KEY), unpaywallEnabled: Boolean(UNPAYWALL_EMAIL) }));
     return;
   }
   if (url.pathname === '/api/search') {
