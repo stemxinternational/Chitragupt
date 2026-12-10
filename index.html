@@ -152,6 +152,17 @@
       .source-panel-footer{align-items:flex-end}
     }
 
+  
+    .collection-audit{margin:0 0 12px;border:1px solid #dbe4f0;border-radius:10px;background:#fff;color:#243a5b}
+    .collection-audit>summary{padding:11px 14px;font-size:12px;font-weight:700;cursor:pointer;color:#24436d}
+    .collection-audit-body{padding:0 14px 14px;overflow:auto}
+    .collection-audit table{width:100%;border-collapse:collapse;font-size:11px}
+    .collection-audit th,.collection-audit td{padding:8px 9px;text-align:left;border-top:1px solid #edf1f6;white-space:nowrap}
+    .collection-audit th{color:#687b96;font-size:10px;text-transform:uppercase;letter-spacing:.04em}
+    .collection-audit-foot{margin-top:10px;color:#6c7d95;font-size:10px;line-height:1.5}
+    #collectionLimit{min-width:178px}
+    @media(max-width:760px){#collectionLimit{min-width:145px}.collection-audit-body{padding:0 8px 10px}}
+
   </style>
 </head>
 <body>
@@ -200,10 +211,14 @@
                 </div>
               </div>
             </div>
-            <div class="source-row" aria-label="Filter by publication year" style="margin-top:12px"><span class="source-caption">Publication years</span><label class="source-caption" for="yearFrom">From</label><select id="yearFrom" class="select" aria-label="From year"></select><label class="source-caption" for="yearTo">To</label><select id="yearTo" class="select" aria-label="To year"></select></div></div>
+            <div class="source-row" aria-label="Filter by publication year" style="margin-top:12px"><span class="source-caption">Publication years</span><label class="source-caption" for="yearFrom">From</label><select id="yearFrom" class="select" aria-label="From year"></select><label class="source-caption" for="yearTo">To</label><select id="yearTo" class="select" aria-label="To year"></select><label class="source-caption" for="collectionLimit">Collection depth</label><select id="collectionLimit" class="select" aria-label="Maximum records per source"><option value="250">Quick · 250 / source</option><option value="500" selected>Comprehensive · 500 / source</option><option value="1000">Deep · 1,000 / source</option><option value="2500">Maximum · 2,500 / source</option></select></div></div>
           </div>
         </section>
         <section id="results"><div class="results-head"><div><h2 class="results-title">Results <span id="resultCount" style="color:#71819a;font-weight:450"></span></h2><div class="results-meta" id="resultsMeta">One article per row · all selected sources</div><div class="results-meta email-progress" id="emailProgress" role="status" aria-live="polite" hidden></div><div class="results-meta" id="plosAttribution" hidden>Data Provided by PLOS</div></div><div class="result-actions"><select class="select" id="sortSelect" aria-label="Sort results"><option value="newest">Sort: Newest first</option><option value="oldest">Sort: Oldest first</option><option value="title">Sort: Title A–Z</option></select><label class="email-filter">Email <select class="select" id="emailFilter" aria-label="Filter by author email"><option value="all">All rows</option><option value="with">With email</option><option value="without">No email found</option><option value="bounced">Marked bounced</option></select></label><input id="bounceFile" type="file" accept=".csv,.txt,text/csv,text/plain" hidden /><label class="page-size">Rows <select class="select" id="pageSize" aria-label="Rows per page"><option>50</option><option>100</option><option>500</option></select></label><button class="select" id="selectBatchBtn" type="button" disabled>Select batch</button><button class="select" id="saveSelectedBtn" type="button" disabled>Save selected</button><button class="select save-search-button" id="saveSearchBtn" type="button">Save search</button><span id="downloadStatus" role="status" aria-live="polite" style="font-size:11px;color:#71819a"></span><button class="download" id="downloadBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v3h14v-3"/></svg>Download CSV</button></div></div>
+          <details class="collection-audit" id="collectionAudit" hidden>
+            <summary>Collection audit · see what each source returned</summary>
+            <div id="collectionAuditBody" class="collection-audit-body"></div>
+          </details>
           <div class="table-wrap"><div class="table-scroll"><table><thead><tr><th style="width:37px"><input id="selectAll" class="cb" type="checkbox" aria-label="Select all results" /></th><th>ARTICLE TITLE</th><th>AUTHORS</th><th>AUTHOR EMAIL</th><th>SOURCE</th><th>YEAR</th><th>ARTICLE LINK</th></tr></thead><tbody id="tableBody"></tbody></table><div class="empty" id="emptyState"><strong>Search to see article results</strong>Choose your years and enter a keyword above.</div></div><div class="table-foot"><span id="tableSummary">No search yet</span><div class="pagination" id="pagination"></div></div></div>
           <div id="nextBatchPrompt" hidden style="margin:18px 0;padding:15px 17px;border:1px solid #cbdaf4;border-radius:10px;background:#f5f8ff;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div><strong style="display:block;color:#193a78">More records may be available</strong><span id="batchDetail" style="color:#61728d;font-size:12px"></span></div><div style="display:flex;gap:8px"><button id="closeBatch" class="chip" type="button">Not now</button><button id="continueBatch" class="download" type="button">Search next batch (up to 500)</button></div></div><div class="footer-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>Only public author addresses found in article pages or open full text are shown. Some publishers require verification, and some authors do not publish an address. Addresses marked bounced are hidden in this browser and excluded from downloads.</div>
         </section>
