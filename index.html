@@ -226,11 +226,15 @@
     const needsSetup=options.length-available.length;
     const countText=selected.length+' selected';
     const detailText=available.length+' available · '+needsSetup+' need setup';
-    document.getElementById('sourceSelectedCount').textContent=countText;
-    document.getElementById('sourceSelectedDetail').textContent=detailText;
-    document.getElementById('sourcePanelSelectionCount').textContent=countText;
-    document.getElementById('sourcePanelSelectionDetail').textContent=detailText;
-    document.getElementById('sourceSummaryNote').textContent=needsSetup?needsSetup+' of '+options.length+' sources need configuration':'All '+options.length+' sources are available';
+    // The source selector was redesigned into a compact trigger. Keep the
+    // summary updater compatible with both the current and older markup so
+    // an optional summary element can never abort search result rendering.
+    const setText=(id,value)=>{const element=document.getElementById(id);if(element)element.textContent=value};
+    setText('sourceSelectedCount',countText);
+    setText('sourceSelectedDetail',detailText);
+    setText('sourcePanelSelectionCount',countText);
+    setText('sourcePanelSelectionDetail',detailText);
+    setText('sourceSummaryNote',needsSetup?needsSetup+' of '+options.length+' sources need configuration':'All '+options.length+' sources are available');
   }
   function setSourcePanel(open){
     const panel=document.getElementById('sourcePanel');
