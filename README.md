@@ -67,6 +67,18 @@ Set these variables in the local shell before starting server.mjs, or in the PHP
 
 Without a required key, the source remains visible and is marked as needing a key. Add keys through the hosting environment settings. Do not put real keys in .env.example or commit them.
 
+## Search collection and pagination
+
+Chitragupt collects records independently from every selected provider. The per-source collection depth is selected in the interface: Quick (300 per source), Comprehensive (500), Deep (1,000), or Maximum (2,500). Requests use provider-compatible pages; a single global 500-record budget is not divided across all selected sources.
+
+The browser automatically requests successive pages for each selected source until its per-source target is reached or the provider reports that no more results are available. The Continue Search control extends the configured collection target by another 500 records per source. This is still subject to each provider's API access, page limits, rate limits, query semantics, and availability; it does not guarantee that every record in a provider's entire catalogue is accessible.
+
+OpenAlex uses cursor paging when an API key is configured. Without a key, page-number retrieval is supported but limited to 10,000 results. Crossref, OpenAIRE, and DataCite use their cursor pagination where supported. Other providers use their native page or offset parameters and their documented request-size ceilings.
+
+The Collection Audit reports, per provider, the provider-reported total (when supplied), raw rows received, parsed records, records retained as new unique articles, duplicates merged, pages fetched, and whether additional results may remain. Provider totals overlap and should not be summed to estimate unique papers. A provider total is not proof that every record is retrievable through that API.
+
+The deduplication layer prioritizes normalized DOI, PMID, PMCID, arXiv identifiers, and OSTI record identifiers, then falls back to normalized title, publication year, and first author. When records merge, Chitragupt retains source references so that the individual provider origins are not lost.
+
 ## Article email lookup
 
 Article email lookup checks public article pages and open full text. It returns every valid public email address it finds. An author name is shown beside an email only when the publisher's metadata explicitly links them; otherwise the email is retained with the author field blank. The app does not infer names from email text. Publisher blocks, missing metadata, and access limits can leave an article without a public email.
