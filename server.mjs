@@ -248,7 +248,7 @@ async function searchPlos(q, from, to) {
 
 
 async function searchEric(q, from, to) {
-  const quoted = q.replace(/["\\]/g, '\\const quoted = q.replace(/["\\]/g, '\\async function searchPreprintServer(q, from, to, server) {');');
+  const quoted = q.replace(/["\\]/g, '\\$&');
   const search = '(title:"' + quoted + '" OR description:"' + quoted + '") AND publicationdateyear:[' + from + ' TO ' + to + ']';
   const url = new URL('https://api.ies.ed.gov/eric/');
   url.search = new URLSearchParams({ search, format: 'json', rows: String(MAX_PER_SOURCE), start: '0' }).toString();
