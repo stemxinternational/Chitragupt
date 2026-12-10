@@ -227,7 +227,7 @@
     </main>
   </div>
 <script>
-  const tbody=document.getElementById('tableBody'),query=document.getElementById('query');let allResults=[],page=1,pageSize=50,lastQuery='',searchConfig=null,batchOffsets={},hasMore=false,seenKeys=new Set(),currentBatchKeys=[],emailQueue=[],emailWorkers=0,emailConcurrency=2,emailFilter='all',emailScanActive=false,currentFilteredRows=[];const selectedRows=new Set(),bouncedEmails=new Set();let savedSearches=[];try{JSON.parse(localStorage.getItem('chitragupt:bounced-emails')||'[]').forEach(e=>bouncedEmails.add(String(e).toLowerCase()))}catch(e){}try{savedSearches=JSON.parse(localStorage.getItem('chitragupt:saved-searches')||'[]');if(!Array.isArray(savedSearches))savedSearches=[]}catch(e){savedSearches=[]}
+  const tbody=document.getElementById('tableBody'),query=document.getElementById('query');let allResults=[],page=1,pageSize=50,lastQuery='',searchConfig=null,batchOffsets={},batchCursors={},sourceStats={},hasMore=false,seenKeys=new Set(),currentBatchKeys=[],emailQueue=[],emailWorkers=0,emailConcurrency=2,emailFilter='all',emailScanActive=false,currentFilteredRows=[];const selectedRows=new Set(),bouncedEmails=new Set();let savedSearches=[];try{JSON.parse(localStorage.getItem('chitragupt:bounced-emails')||'[]').forEach(e=>bouncedEmails.add(String(e).toLowerCase()))}catch(e){}try{savedSearches=JSON.parse(localStorage.getItem('chitragupt:saved-searches')||'[]');if(!Array.isArray(savedSearches))savedSearches=[]}catch(e){savedSearches=[]}
   function showArticles(){document.getElementById('search').hidden=false;document.getElementById('results').hidden=false;document.getElementById('navArticles').classList.add('active');document.getElementById('viewTitle').textContent='Search articles'}
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const iconLink='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>';
@@ -260,7 +260,7 @@
     if(open){updateSourceSummary();setTimeout(()=>document.getElementById('sourceSearch').focus(),0);}
   }
 
-  function stableKey(r){const doi=String(r.doi||'').toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//,'').trim();return doi?'doi:'+doi:'title:'+String(r.title||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()+'|year:'+String(r.year||'')+'|author:'+String((Array.isArray(r.authors)?r.authors[0]:r.authors)||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()}
+  function stableKey(r){const norm=v=>String(v||'').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();const doi=String(r.doi||'').toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//,'').replace(/[.,; ]+$/,'').trim();if(doi)return 'doi:'+doi;const url=String(r.url||'');let m=url.match(/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)/i)||url.match(/europepmc\.org\/article\/MED\/(\d+)/i);if(m)return 'pmid:'+m[1];m=url.match(/(?:pmc\/articles\/|europepmc\.org\/article\/PMC\/)(PMC\d+)/i);if(m)return 'pmcid:'+m[1].toUpperCase();m=url.match(/arxiv\.org\/(?:abs|pdf)\/([^/?#]+)/i);if(m)return 'arxiv:'+m[1].toLowerCase();m=url.match(/osti\.gov\/biblio\/(\d+)/i);if(m)return 'osti:'+m[1];return 'title:'+norm(r.title)+'|year:'+String(r.year||'')}
   function authorListScore(value){return Array.isArray(value)?value.reduce((total,name)=>total+Array.from(String(name).replace(/[^\p{L}\p{N}]/gu,'')).length,0):0}
   function preferCompleteAuthors(current,candidate){if(!Array.isArray(candidate)||!candidate.length)return false;if(!Array.isArray(current)||!current.length)return true;if(candidate.length!==current.length)return candidate.length>current.length;return authorListScore(candidate)>authorListScore(current)}
   function cleanEmails(value,includeBounced=false){const blockedLocal=/^(?:info|contact|support|admin|webmaster|privacy|press|editor|editorial|publisher|marketing|help|sales|submissions?|journalpermissions|permissions|copyright|rights|office|available|enquiries|subscriptions?|postmaster|mailerdaemon|noreply|no-reply)(?:[._+-].*)?$/i;const blockedDomain=/^(?:example\.(?:com|org|net)|mysite\.com|test\.com|yourdomain\.com|domain\.com|clinicaltrials\.gov)$/i;return [...new Set(String(value||'').split(/\s*[;,]\s*/).map(e=>e.trim().toLowerCase()).filter(e=>{if(!/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(e))return false;const [local,domain]=e.toLowerCase().split('@');return !/(sentry|tracking|analytics|telemetry|noreply|no-reply|bounce|mailer-daemon|mailgun|sendgrid|amazonses)/i.test(domain)&&!/\.(?:gif|png|jpe?g|svg|webp|css|js)$/i.test(domain)&&!blockedDomain.test(domain)&&!blockedLocal.test(local)&&!(/^(?:john\.doe|jane\.doe|jo\.smith|johnsmith|janedoe|test|example|user)\d*$/i.test(local))&&(includeBounced||!bouncedEmails.has(e))}))]}
@@ -291,33 +291,114 @@
   }
   async function runSearch(continueBatch=false){
     let config;
-    if(continueBatch){if(!searchConfig||!hasMore)return;config=searchConfig}
-    else{config={q:query.value.trim(),from:+document.getElementById('yearFrom').value,to:+document.getElementById('yearTo').value,sources:selectedSources()};if(!config.q){document.getElementById('resultsMeta').textContent='Enter a keyword to search the selected sources.';return}if(config.from>config.to){document.getElementById('resultsMeta').textContent='The start year must be earlier than or equal to the end year.';return}if(!config.sources.length){document.getElementById('resultsMeta').textContent='Select at least one source.';return}searchConfig=config;lastQuery=config.q;batchOffsets={};hasMore=false;seenKeys.clear();currentBatchKeys=[];allResults=[];selectedRows.clear();document.getElementById('nextBatchPrompt').hidden=true}
-    setBusy(true);const nextButton=document.getElementById('continueBatch');nextButton.disabled=true;document.getElementById('resultsMeta').textContent=continueBatch?'Searching the next batch…':'Searching selected sources…';if(!allResults.length){document.getElementById('emptyState').hidden=false;document.getElementById('emptyState').innerHTML='<strong>Searching…</strong>Results will appear here.'}
+    if(continueBatch){
+      if(!searchConfig||!hasMore)return;
+      config=searchConfig;
+      config.maxPerSource+=500;
+    }else{
+      config={q:query.value.trim(),from:+document.getElementById('yearFrom').value,to:+document.getElementById('yearTo').value,sources:selectedSources(),maxPerSource:+document.getElementById('collectionLimit').value};
+      if(!config.q){document.getElementById('resultsMeta').textContent='Enter a keyword to search the selected sources.';return}
+      if(config.from>config.to){document.getElementById('resultsMeta').textContent='The start year must be earlier than or equal to the end year.';return}
+      if(!config.sources.length){document.getElementById('resultsMeta').textContent='Select at least one source.';return}
+      searchConfig=config;lastQuery=config.q;batchOffsets={};batchCursors={};sourceStats={};hasMore=false;seenKeys.clear();currentBatchKeys=[];allResults=[];selectedRows.clear();document.getElementById('nextBatchPrompt').hidden=true;
+    }
+    setBusy(true);
+    const nextButton=document.getElementById('continueBatch');nextButton.disabled=true;
+    document.getElementById('resultsMeta').textContent=continueBatch?'Collecting the next pages from each source…':'Collecting research records from selected sources…';
+    if(!allResults.length){document.getElementById('emptyState').hidden=false;document.getElementById('emptyState').innerHTML='<strong>Collecting records…</strong>Each selected source is being paginated independently.'}
     try{
-      const limit=Math.max(1,Math.floor(500/config.sources.length));
-      const outcomes=[];const sourceQueue=[...config.sources];
-      const fetchWorker=async()=>{while(sourceQueue.length){const source=sourceQueue.shift();
-        const params=new URLSearchParams({q:config.q,from:config.from,to:config.to,sources:source,limit:String(limit),offsets:JSON.stringify(batchOffsets)});
-        try{
-          const response=await fetch('/api/search?'+params,{signal:AbortSignal.timeout(75000)});
-          const body=await response.text();let data;
-          try{data=JSON.parse(body)}catch{throw new Error(body.trim()?`Search service returned an invalid response (HTTP ${response.status}).`:`Search service returned an empty response (HTTP ${response.status}).`)}
-          if(!response.ok)throw new Error(data.error||`Search failed (HTTP ${response.status}).`);
-          outcomes.push({source,data});
-        }catch(error){outcomes.push({source,error})}
-      }};
-      await Promise.all(Array.from({length:Math.min(4,sourceQueue.length)},fetchWorker));
-      const notices=[],sourceCounts=[],incoming=[];let remainingEstimate=0;hasMore=false;
+      const pageSize=100,sourceQueue=[...config.sources],outcomes=[];
+      const updateProgress=()=>{
+        const rawCount=Object.values(sourceStats).reduce((sum,item)=>sum+(item.rawReceived||0),0);
+        const parsedCount=Object.values(sourceStats).reduce((sum,item)=>sum+(item.parsedRecords||0),0);
+        document.getElementById('resultsMeta').textContent='Collecting… '+rawCount.toLocaleString()+' raw records · '+parsedCount.toLocaleString()+' parsed · '+allResults.length.toLocaleString()+' unique articles';
+      };
+      const fetchSource=async(source)=>{
+        const outcome={source,records:[],notices:[],rawReceived:0,parsedRecords:0,reportedTotal:null,pages:0,hasMore:false,error:null};
+        let currentOffset=Number(batchOffsets[source]||0),currentCursor=String(batchCursors[source]||'');
+        const alreadyCollected=Number(sourceStats[source]?.rawReceived||0);
+        const target=Math.max(0,config.maxPerSource-alreadyCollected);
+        while(outcome.rawReceived<target&&outcome.pages<100){
+          const requestLimit=Math.max(1,Math.min(pageSize,target-outcome.rawReceived));
+          const params=new URLSearchParams({q:config.q,from:String(config.from),to:String(config.to),sources:source,limit:String(requestLimit),offsets:JSON.stringify({[source]:currentOffset}),cursors:JSON.stringify({[source]:currentCursor})});
+          try{
+            const response=await fetch('/api/search?'+params,{signal:AbortSignal.timeout(75000)});
+            const body=await response.text();let data;
+            try{data=JSON.parse(body)}catch{throw new Error(body.trim()?'Invalid search response (HTTP '+response.status+').':'Empty search response (HTTP '+response.status+').')}
+            if(!response.ok)throw new Error(data.error||('Search failed (HTTP '+response.status+').'));
+            const records=asList(data.records),audit=data.sourceAudit?.[source]||{};
+            const consumed=Math.max(0,Number(audit.rawReceived??records.length)||0);
+            outcome.records.push(...records);outcome.rawReceived+=consumed;outcome.parsedRecords+=Number(audit.parsedRecords??records.length)||0;
+            if(audit.reportedTotal!==null&&audit.reportedTotal!==undefined)outcome.reportedTotal=Number(audit.reportedTotal)||0;
+            outcome.pages++;outcome.notices.push(...asList(data.notices));
+            const nextOffset=Number(data.offsets?.[source]??currentOffset)||0;
+            const nextCursor=String(data.cursors?.[source]??'');
+            const moved=nextOffset>currentOffset||(nextCursor!==''&&nextCursor!==currentCursor);
+            currentOffset=nextOffset;currentCursor=nextCursor;
+            batchOffsets[source]=currentOffset;if(currentCursor)batchCursors[source]=currentCursor;
+            const sourceMore=Boolean(data.sourceHasMore?.[source]??data.hasMore);
+            outcome.hasMore=sourceMore;
+            if(!moved||consumed===0||!sourceMore)break;
+            updateProgress();
+          }catch(error){outcome.error=error;outcome.notices.push(error.message);outcome.hasMore=true;break;}
+        }
+        outcomes.push(outcome);
+      };
+      const worker=async()=>{while(sourceQueue.length){const source=sourceQueue.shift();await fetchSource(source);}};
+      await Promise.all(Array.from({length:Math.min(3,sourceQueue.length)},worker));
+
+      const incoming=[];
       for(const outcome of outcomes){
-        if(outcome.error){notices.push(outcome.source+': '+outcome.error.message);continue}
-        const data=outcome.data;Object.assign(batchOffsets,data.offsets||{});hasMore=hasMore||Boolean(data.hasMore);remainingEstimate+=Number(data.remainingEstimate)||0;
-        sourceCounts.push(...asList(data.sources));notices.push(...asList(data.notices));incoming.push(...asList(data.records));
+        const prior=sourceStats[outcome.source]||{rawReceived:0,parsedRecords:0,uniqueRecords:0,duplicateRecords:0,pages:0,reportedTotal:null,hasMore:false,notices:[]};
+        prior.rawReceived+=outcome.rawReceived;prior.parsedRecords+=outcome.parsedRecords;prior.pages+=outcome.pages;
+        if(outcome.reportedTotal!==null)prior.reportedTotal=outcome.reportedTotal;
+        prior.hasMore=Boolean(outcome.hasMore);prior.notices.push(...outcome.notices);
+        sourceStats[outcome.source]=prior;
+        incoming.push(...outcome.records);
       }
+
       const known=new Map(allResults.map(r=>[r._key,r]));currentBatchKeys=[...new Set(incoming.map(stableKey))];
-      for(const r of incoming){const key=stableKey(r),prior=known.get(key);if(prior){const names=[...new Set((prior.source+' · '+r.source).split(' · ').map(x=>x.trim()).filter(Boolean))];prior.source=names.join(' · ');if(Array.isArray(r.authors)&&r.authors.length&&preferCompleteAuthors(prior.authors,r.authors))prior.authors=r.authors;for(const field of ['email','journal','url','year'])if((!prior[field]||!prior[field].length)&&r[field])prior[field]=r[field];continue}if(seenKeys.has(key))continue;seenKeys.add(key);r._key=key;r.emailChecked=Boolean(r.email);allResults.push(r);known.set(key,r)}
-      queueAllEmails();const sort=document.getElementById('sortSelect').value;if(sort==='newest')allResults.sort((a,b)=>(b.year||0)-(a.year||0));if(sort==='oldest')allResults.sort((a,b)=>(a.year||0)-(b.year||0));if(sort==='title')allResults.sort((a,b)=>(a.title||'').localeCompare(b.title||''));page=1;render();document.getElementById('resultsMeta').textContent=config.from+' to '+config.to+' · '+allResults.length.toLocaleString()+' unique results'+(notices.length?' · Some sources need attention':'');document.getElementById('plosAttribution').hidden=!incoming.some(r=>String(r.source||'').split(' · ').includes('PLOS'));const sourceSummary=document.getElementById('sourceSummaryNote');if(sourceSummary)sourceSummary.textContent=[...sourceCounts.map(s=>s.name+': '+s.count),...notices].join(' · ')||'No source results';const prompt=document.getElementById('nextBatchPrompt');if(hasMore){prompt.hidden=false;document.getElementById('batchDetail').textContent=remainingEstimate>0?'About '+remainingEstimate.toLocaleString()+' source records remain across the selected resources. Cross-source duplicates are removed as you continue.':'More source records may be available. Cross-source duplicates are removed as you continue.'}else prompt.hidden=true;if(!allResults.length)document.getElementById('emptyState').innerHTML=notices.length?'<strong>Some sources could not be reached</strong>'+esc(notices.join(' · ')):'<strong>No articles found</strong>Try another keyword or a wider year range.'
-    }catch(error){console.error('Chitragupt search processing error',error);if(!continueBatch){allResults=[];render();document.getElementById('emptyState').hidden=false;document.getElementById('emptyState').innerHTML='<strong>Could not reach the search service</strong>'+esc(error.message)}document.getElementById('resultsMeta').textContent='Search could not be completed.'}finally{setBusy(false);nextButton.disabled=false}
+      let mergedDuplicates=0;
+      for(const r of incoming){
+        const key=stableKey(r),source=String(r.source||'').split(' · ')[0]||'Unknown';
+        const stats=sourceStats[source]||(sourceStats[source]={rawReceived:0,parsedRecords:0,uniqueRecords:0,duplicateRecords:0,pages:0,notices:[],hasMore:false});
+        const prior=known.get(key);
+        if(prior){
+          mergedDuplicates++;stats.duplicateRecords=(stats.duplicateRecords||0)+1;
+          const names=[...new Set((String(prior.source||'')+' · '+String(r.source||'')).split(' · ').map(x=>x.trim()).filter(Boolean))];prior.source=names.join(' · ');
+          if(Array.isArray(r.authors)&&r.authors.length&&preferCompleteAuthors(prior.authors,r.authors))prior.authors=r.authors;
+          for(const field of ['email','journal','url','year','doi'])if((!prior[field]||!prior[field].length)&&r[field])prior[field]=r[field];
+          const refs=[...(prior.sourceReferences||[]),...(r.sourceReferences||[{source:r.source||'',doi:r.doi||'',url:r.url||''}])];
+          prior.sourceReferences=[...new Map(refs.map(x=>[JSON.stringify(x),x])).values()];
+          continue;
+        }
+        if(seenKeys.has(key))continue;
+        seenKeys.add(key);r._key=key;r.emailChecked=Boolean(r.email);allResults.push(r);known.set(key,r);stats.uniqueRecords=(stats.uniqueRecords||0)+1;
+      }
+      queueAllEmails();
+      const sort=document.getElementById('sortSelect').value;
+      if(sort==='newest')allResults.sort((a,b)=>(b.year||0)-(a.year||0));
+      if(sort==='oldest')allResults.sort((a,b)=>(a.year||0)-(b.year||0));
+      if(sort==='title')allResults.sort((a,b)=>(a.title||'').localeCompare(b.title||''));
+      page=1;render();
+      document.getElementById('resultsMeta').textContent=config.from+' to '+config.to+' · '+allResults.length.toLocaleString()+' unique results · '+mergedDuplicates.toLocaleString()+' duplicates merged'+(outcomes.some(x=>x.error)?' · Some sources need attention':'');
+      document.getElementById('plosAttribution').hidden=!incoming.some(r=>String(r.source||'').split(' · ').includes('PLOS'));
+      const auditBody=document.getElementById('collectionAuditBody');
+      const auditRows=Object.entries(sourceStats).map(([name,item])=>'<tr><td>'+esc(name)+'</td><td>'+Number(item.reportedTotal||0).toLocaleString()+'</td><td>'+Number(item.rawReceived||0).toLocaleString()+'</td><td>'+Number(item.parsedRecords||0).toLocaleString()+'</td><td>'+Number(item.uniqueRecords||0).toLocaleString()+'</td><td>'+Number(item.duplicateRecords||0).toLocaleString()+'</td><td>'+Number(item.pages||0).toLocaleString()+'</td><td>'+(item.hasMore?'More available':'Complete / limit reached')+'</td></tr>').join('');
+      auditBody.innerHTML='<table><thead><tr><th>Source</th><th>Provider total</th><th>Raw received</th><th>Parsed</th><th>Unique added</th><th>Duplicates</th><th>Pages</th><th>Status</th></tr></thead><tbody>'+auditRows+'</tbody></table><div class="collection-audit-foot">Provider totals can overlap across databases. Raw received counts provider rows processed; parsed counts records with a usable title; unique added counts newly retained articles after cross-source matching. A source marked “limit reached” may have more provider records beyond the selected per-source cap.</div>';
+      document.getElementById('collectionAudit').hidden=!Object.keys(sourceStats).length;
+      const sourceSummary=document.getElementById('sourceSummaryNote');
+      if(sourceSummary)sourceSummary.textContent=Object.entries(sourceStats).map(([name,s])=>name+': '+Number(s.uniqueRecords||0)+' unique / '+Number(s.rawReceived||0)+' raw'+(s.hasMore?' · more available':'')).concat(outcomes.flatMap(x=>x.notices)).join(' · ')||'No source results';
+      hasMore=Object.values(sourceStats).some(s=>s.hasMore);
+      const prompt=document.getElementById('nextBatchPrompt');
+      if(hasMore){prompt.hidden=false;document.getElementById('batchDetail').textContent='Collected '+Object.values(sourceStats).reduce((sum,s)=>sum+(s.rawReceived||0),0).toLocaleString()+' raw records so far. Select “Search next batch” to collect another 500 records per source.'}
+      else prompt.hidden=true;
+      if(!allResults.length)document.getElementById('emptyState').innerHTML=outcomes.some(x=>x.notices.length)?'<strong>Some sources could not be reached</strong>'+esc(outcomes.flatMap(x=>x.notices).join(' · ')):'<strong>No articles found</strong>Try another keyword or a wider year range.';
+    }catch(error){
+      console.error('Chitragupt collection error',error);
+      document.getElementById('resultsMeta').textContent='Collection could not be completed: '+error.message;
+      if(!allResults.length){render();document.getElementById('emptyState').hidden=false;document.getElementById('emptyState').innerHTML='<strong>Could not reach the search service</strong>'+esc(error.message)}
+    }finally{setBusy(false);nextButton.disabled=false}
   }
   const currentYear=new Date().getFullYear();const yearOptions=Array.from({length:currentYear-1776},(_,i)=>currentYear-i);for(const id of ['yearFrom','yearTo'])document.getElementById(id).innerHTML=yearOptions.map(y=>`<option value="${y}">${y}</option>`).join('');document.getElementById('yearFrom').value='2000';document.getElementById('yearTo').value=String(currentYear);
   document.getElementById('searchForm').addEventListener('submit',e=>{e.preventDefault();runSearch(false)});document.getElementById('continueBatch').addEventListener('click',()=>runSearch(true));document.getElementById('closeBatch').addEventListener('click',()=>{document.getElementById('nextBatchPrompt').hidden=true});document.getElementById('sortSelect').addEventListener('change',sortResults);document.getElementById('emailFilter').addEventListener('change',e=>{emailFilter=e.target.value;page=1;if(emailFilter!=='all')queueAllEmails();render()});document.getElementById('pageSize').addEventListener('change',e=>{pageSize=Number(e.target.value);page=1;render()});document.querySelectorAll('.source-toggle').forEach(b=>b.addEventListener('click',()=>{if(b.disabled)return;const on=b.getAttribute('aria-pressed')==='true';b.setAttribute('aria-pressed',String(!on));b.querySelector('.check').innerHTML=!on?checkedMark:'';updateSourceSummary()}));
