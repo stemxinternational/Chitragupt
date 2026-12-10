@@ -126,10 +126,11 @@ async function searchOpenAlex(q, from, to, limit=MAX_PER_SOURCE, offset=0, curso
 }
 async function searchCrossref(q, from, to, includeMdpi=false, limit=MAX_PER_SOURCE, offset=0, cursor='') {
   const url=new URL('https://api.crossref.org/works');
-  const params={query:q,filter:'from-pub-date:'+from+'-01-01,until-pub-date:'+to+'-12-31,type:journal-article',rows:String(Math.min(1000,limit)),select:'DOI,title,author,published,published-print,published-online,container-title,publisher,URL,type',cursor:cursor||'*'};
+  const filter='from-pub-date:'+from+'-01-01,until-pub-date:'+to+'-12-31,type:journal-article'+(includeMdpi?',prefix:10.3390':'');
+  const params={query:q,filter,rows:String(Math.min(1000,limit)),select:'DOI,title,author,published,published-print,published-online,container-title,publisher,URL,type',cursor:cursor||'*'};
   url.search=new URLSearchParams(params).toString();
   const data=await getJSON(url),message=data.message||{},rows=message.items||[],out=[];
-  for(const item of rows){const doi=item.DOI||'',isMdpi=/^10\.3390\//i.test(doi),year=item.published?.['date-parts']?.[0]?.[0]||item['published-online']?.['date-parts']?.[0]?.[0]||item['published-print']?.['date-parts']?.[0]?.[0];out.push(formatRecord({title:item.title,authors:item.author,source:'Crossref',year,journal:item['container-title']?.[0]||item.publisher,doi,url:item.URL||doiUrl(doi)}));if(includeMdpi&&isMdpi)out.push(formatRecord({title:item.title,authors:item.author,source:'MDPI',year,journal:item['container-title']?.[0]||'MDPI',doi,url:item.URL||doiUrl(doi)}));}
+  for(const item of rows){const doi=item.DOI||'',year=item.published?.['date-parts']?.[0]?.[0]||item['published-online']?.['date-parts']?.[0]?.[0]||item['published-print']?.['date-parts']?.[0]?.[0];out.push(formatRecord({title:item.title,authors:item.author,source:includeMdpi?'MDPI':'Crossref',year,journal:item['container-title']?.[0]||(includeMdpi?'MDPI':item.publisher),doi,url:item.URL||doiUrl(doi)}));}
   return withPageMeta(out,Number(message['total-results'])||0,rows.length,String(message['next-cursor']||''));
 }
 async function searchScienceDirect(q, from, to, limit=MAX_PER_SOURCE, offset=0) {
@@ -431,7 +432,7 @@ async function runSearch(params) {
     catch(error){return {name:task.name,offset:task.offset,cursor:task.cursor,records:[],count:0,meta:{rawReceived:0,reportedTotal:null},error:task.name+': '+error.message};}
   }));
   const records=mergeRecords(done.map(x=>x.records)).sort((a,b)=>(b.year||0)-(a.year||0));
-  const sources=done.map(x=>({name:x.name,count:x.count}));
+  const sources=done.map(x=>({name:x.name==='MDPI'?'MDPI via Crossref':x.name,count:x.count}));
   const notices=done.filter(x=>x.error).map(x=>x.error),sourceAudit={},sourceHasMore={},nextOffsets={},nextCursors={};
   let hasMore=false,remainingEstimate=0;
   for(const item of done){
