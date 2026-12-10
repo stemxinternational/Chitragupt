@@ -1,0 +1,35 @@
+name: Validate application code
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Lint production PHP API
+        run: php -l api/index.php
+
+      - name: Check local Node.js server syntax
+        run: node --check server.mjs
+
+      - name: Check inline browser JavaScript
+        run: node scripts/validate-inline-js.mjs
