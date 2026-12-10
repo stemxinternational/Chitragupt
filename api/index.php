@@ -198,8 +198,8 @@ function eric_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
 }
 function dblp_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS;
-    $data=request_json(query_url('https://dblp.org/search/publ/api',['q'=>$q,'format'=>'json','h'=>min(1000,max($limit,100)),'f'=>$offset,'c'=>0]));
-    $hits=$data['result']['hits']??[];$rows=$hits['hit']??[];if(isset($rows['info']))$rows=[$rows];$SOURCE_TOTALS['DBLP']=(int)($hits['@total']??$hits['total']??count($rows));$out=[];
+    $data=request_json(query_url('https://dblp.org/search/publ/api',['q'=>$q,'format'=>'json','h'=>min(1000,max(1,$limit)),'f'=>$offset,'c'=>0]));
+    $hits=$data['result']['hits']??[];$rows=$hits['hit']??[];if(isset($rows['info']))$rows=[$rows];$SOURCE_TOTALS['DBLP']=(int)($hits['@total']??$hits['total']??($offset+count($rows)));$SOURCE_CONSUMED['DBLP']=count($rows);$out=[];
     foreach($rows as $hit){$x=$hit['info']??$hit;$people=$x['authors']['author']??[];if(!is_array($people)||isset($people['text'])||isset($people['#text'])||isset($people['@pid']))$people=[$people];$names=[];foreach($people as $person){if(is_string($person))$names[]=$person;elseif(is_array($person))$names[]=$person['text']??$person['#text']??$person['name']??'';}$out[]=record($x['title']??'',$names,'DBLP',$x['year']??null,$x['venue']??$x['journal']??$x['booktitle']??'',$x['doi']??'',$x['url']??$x['ee']??(!empty($x['key'])?'https://dblp.org/rec/'.$x['key'].'.html':''));}
     return array_values(array_filter($out,function($r)use($from,$to){return $r['title']!==''&&$r['year']&&$r['year']>=$from&&$r['year']<=$to;}));
 }
@@ -215,7 +215,7 @@ function osti_search(string $q,int $from,int $to,int $offset=0,int $limit=100) {
     global $SOURCE_TOTALS;
     $page=max(1,intdiv($offset,max(1,min(100,$limit)))+1);
     $data=request_json(query_url('https://www.osti.gov/api/v1/records',['q'=>$q,'publication_date_start'=>'01/01/'.$from,'publication_date_end'=>'12/31/'.$to,'rows'=>min(100,$limit),'page'=>$page,'sort'=>'publication_date','order'=>'desc']));
-    $rows=array_is_list($data)?$data:($data['records']??$data['results']??[]);$SOURCE_TOTALS['OSTI.gov']=(int)($data['total']??$data['numFound']??count($rows));$out=[];
+    $rows=(isset($data[0])&&is_array($data[0]))?$data:($data['records']??$data['results']??[]);$SOURCE_CONSUMED['OSTI.gov']=count($rows);$reportedTotal=$data['total']??$data['numFound']??null;$SOURCE_TOTALS['OSTI.gov']=$reportedTotal!==null?(int)$reportedTotal:($offset+count($rows)+(count($rows)>=min(100,$limit)?1:0));$out=[];
     foreach($rows as $x){$people=$x['authors']??$x['author']??[];if(!is_array($people))$people=[$people];$names=[];foreach($people as $person)$names[]=is_string($person)?$person:($person['name']??$person['full_name']??'');$id=$x['osti_id']??$x['id']??'';$doi=$x['doi']??'';$year=$x['publication_date']??$x['date']??$x['year']??null;$url=$x['url']??$x['landing_page_url']??($id?'https://www.osti.gov/biblio/'.rawurlencode((string)$id):($doi?'https://doi.org/'.$doi:''));$out[]=record($x['title']??'',$names,'OSTI.gov',$year,$x['journal_name']??$x['publication_name']??$x['publisher']??'',$doi,$url);}
     return array_values(array_filter($out,function($r)use($from,$to){return $r['title']!==''&&(!$r['year']||($r['year']>=$from&&$r['year']<=$to));}));
 }
@@ -224,7 +224,7 @@ function pubag_search(string $q,int $from,int $to,int $offset=0,int $limit=100) 
     $key=trim((string)getenv('PUBAG_API_KEY'));if($key==='')throw new RuntimeException('PubAg requires a Data.gov API key. Configure PUBAG_API_KEY.');
     $page=max(1,intdiv($offset,max(1,min(100,$limit)))+1);
     $url=query_url('https://pubagapi.nal.usda.gov/rest/search',['query'=>$q,'_format'=>'json','page'=>$page,'items_per_page'=>min(100,max(10,$limit))]);
-    $data=request_json($url,['X-Api-Key: '.$key,'Accept: application/json']);$rows=$data['results']??[];$SOURCE_TOTALS['PubAg']=(int)($data['pager']['total_results']??count($rows));$out=[];
+    $data=request_json($url,['X-Api-Key: '.$key,'Accept: application/json']);$rows=$data['results']??[];$SOURCE_TOTALS['PubAg']=(int)($data['pager']['total_results']??count($rows));$SOURCE_CONSUMED['PubAg']=count($rows);$out=[];
     foreach($rows as $x){$people=$x['author']??[];if(!is_array($people))$people=[$people];$doi=$x['doi']??'';$year=$x['publication_year']??$x['date']??null;$out[]=record($x['title']??'',$people,'PubAg',$year,$x['journal_name']??$x['publisher']??'',$doi,$x['url']??$x['handle_url']??$x['pmid_url']??($doi?'https://doi.org/'.$doi:''));}
     return array_values(array_filter($out,function($r)use($from,$to){return $r['title']!==''&&(!$r['year']||($r['year']>=$from&&$r['year']<=$to));}));
 }
