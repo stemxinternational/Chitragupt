@@ -23,7 +23,7 @@ The interface includes these research services:
 
 - PubMed: NCBI E-utilities.
 - Europe PMC: Europe PMC REST API.
-- OpenAlex: OpenAlex Works API. Requires a free API key.
+- OpenAlex: OpenAlex Works API. Basic searching works without a key; a free key raises the usage allowance and supports cursor paging.
 - Crossref: Crossref REST API.
 - MDPI: Crossref records with MDPI's DOI prefix.
 - Semantic Scholar: Academic Graph paper search. An optional API key can improve request limits.
@@ -36,6 +36,15 @@ The interface includes these research services:
 - PLOS: PLOS Search API. Requires an API key and displays the required source credit with results.
 - CORE: CORE discovery API. Requires an API key.
 - ScienceDirect: Elsevier Search API. Requires an API key and suitable entitlement.
+
+- ERIC: Education Resources Information Center API. No API key required.
+- DBLP: Computer science bibliography search API. No API key required.
+- INSPIRE-HEP: High-energy physics literature API. No API key required.
+- OSTI.gov: U.S. Department of Energy research records API. No API key required.
+- PubAg: USDA National Agricultural Library publications API. Requires a Data.gov API key.
+- NASA ADS: Astrophysics Data System search API. Requires an ADS API token.
+- IEEE Xplore: IEEE Metadata Search API. Requires an IEEE developer API key.
+- Springer Nature: Springer Nature Meta API v2. Requires a Springer Nature API key.
 - Unpaywall: optional open-access route used during DOI email lookup. Requires a contact email.
 
 The app removes duplicate records across selected services using DOI, then normalized title, publication year, and first author. A search batch can collect up to 500 records across selected sources. Results can be paged at 50, 100, or 500 rows. Remaining provider counts are estimates because different sources can contain overlapping records. Some sources have smaller service limits, or require keys and publisher access. API keys are never stored in the browser or committed to the repository.
@@ -44,12 +53,16 @@ The app removes duplicate records across selected services using DOI, then norma
 
 Set these variables in the local shell before starting server.mjs, or in the PHP environment for the Hostinger site:
 
-- OPENALEX_API_KEY
+- OPENALEX_API_KEY (optional; improves usage limits)
 - CORE_API_KEY
 - PLOS_API_KEY
 - ELSEVIER_API_KEY
 - SEMANTIC_SCHOLAR_API_KEY (optional)
 - UNPAYWALL_EMAIL (optional)
+- PUBAG_API_KEY
+- NASA_ADS_API_TOKEN
+- IEEE_XPLORE_API_KEY
+- SPRINGER_NATURE_API_KEY
 - CHITRAGUPT_CONTACT_EMAIL (optional, recommended for Crossref and NCBI API identification)
 
 Without a required key, the source remains visible and is marked as needing a key. Add keys through the hosting environment settings. Do not put real keys in .env.example or commit them.
