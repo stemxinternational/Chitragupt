@@ -57,7 +57,7 @@ function usable_author_email(string $email) {
     }
     if (preg_match('/\\.(?:gif|png|jpe?g|svg|webp|css|js)$/i',$domain)) return false;
     if (in_array($domain,['example.com','example.org','example.net','mysite.com','test.com','yourdomain.com','domain.com','clinicaltrials.gov'],true)) return false;
-    if (preg_match('/^(?:info|contact|support|admin|webmaster|privacy|press|editor|editorial|publisher|marketing|help|sales|submissions?|journalpermissions|permissions|copyright|rights|office|available|enquiries|subscriptions?|postmaster|mailerdaemon|noreply|no-reply)(?:[._+-].*)?$/i',$local)) return false;
+    if (preg_match('/^(?:info|contact|support|admin|webmaster|privacy|press|editor|editorial|publisher|marketing|help|sales|submissions?|authorcontracts?|journalpermissions|permissions|copyright|rights|office|available|enquiries|subscriptions?|postmaster|mailerdaemon|noreply|no-reply)(?:[._+-].*)?$/i',$local)) return false;
     if (preg_match('/^(?:john\\.doe|jane\\.doe|jo\\.smith|johnsmith|janedoe|test|example|user)\\d*$/i',$local)) return false;
     return true;
 }
@@ -276,6 +276,7 @@ function email_candidates(string $source) {
     $source=preg_replace_callback('~\\\\x([0-9a-f]{2})~i',function($m){return chr(hexdec($m[1]));},$source);
     $segments=[$source];
     if(preg_match('~<front\b[^>]*>(.*?)</front>~is',$source,$front))array_unshift($segments,$front[1]);
+    $allEmails=[];
     foreach($segments as $scannable){
         $candidates=[];
         if(preg_match_all("~data-cfemail=[\"']([0-9a-f]+)[\"']~i",$scannable,$cfmatches)){
@@ -286,21 +287,19 @@ function email_candidates(string $source) {
             }
         }
         if(preg_match_all("~(?:mailto:|(?:data-)?(?:author[-_])?email\\s*=\\s*[\"'])((?:[^\"'\\s<>?]+))~i",$scannable,$found))$candidates=array_merge($candidates,$found[1]);
-        $plain=strip_tags($scannable);
+        $plain=strip_tags(preg_replace('~<[^>]+>~',' ',$scannable));
         foreach([$scannable,$plain] as $text){
             $text=preg_replace('/\\s*(?:\\[at\\]|\\(at\\)|\\{at\\}|\\s+at\\s+)\\s*/i','@',$text);
             $text=preg_replace('/\\s*(?:\\[dot\\]|\\(dot\\)|\\{dot\\}|\\s+dot\\s+)\\s*/i','.',$text);
             if(preg_match_all('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i',$text,$matches))$candidates=array_merge($candidates,$matches[0]);
         }
-        $emails=[];
         foreach($candidates as $candidate){
             $candidate=rawurldecode(trim(preg_replace('/^mailto:/i','',$candidate)));
             if(preg_match_all('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i',$candidate,$matches))
-                foreach($matches[0] as $email)if(usable_author_email($email))$emails[strtolower($email)]=$email;
+                foreach($matches[0] as $email)if(usable_author_email($email))$allEmails[strtolower($email)]=$email;
         }
-        if($emails)return array_values($emails);
     }
-    return [];
+    return array_values($allEmails);
 }
 function biorxiv_search(string $q,int $from,int $to,int $offset=0,int $limit=100,string $server='biorxiv') {
     global $SOURCE_TOTALS,$SOURCE_CONSUMED;$name=$server==='medrxiv'?'medRxiv':'bioRxiv';$filter="from-pub-date:$from-01-01,until-pub-date:$to-12-31,type:posted-content,prefix:10.1101";$url=query_url('https://api.crossref.org/works',['query'=>$q,'filter'=>$filter,'offset'=>$offset,'rows'=>min(100,$limit),'select'=>'DOI,title,author,published,container-title,publisher,URL,type']);$data=request_json($url);$message=$data['message']??[];$SOURCE_TOTALS[$name]=(int)($message['total-results']??0);$rawItems=$message['items']??[];$SOURCE_CONSUMED[$name]=count($rawItems);$out=[];
@@ -421,6 +420,7 @@ function author_email_pairs(string $source,array $articleAuthors=[],string $arti
     $authors=array_values(array_filter(array_map(static function($name){return trim((string)$name);},$articleAuthors),static fn($name)=>$name!==''));
     $positions=[];
     foreach($authors as $author){$pattern='~'.preg_replace('/\\s+/u','\\\\s+',preg_quote($author,'~')).'~iu';if(preg_match($pattern,$plain,$m,PREG_OFFSET_CAPTURE))$positions[]=['author'=>$author,'start'=>$m[0][1],'end'=>$m[0][1]+strlen($m[0][0])];}
+    usort($positions,static fn($a,$b)=>$a['start']<=>$b['start']);
     $allFound=count($positions)>0;
     if($allFound){for($j=1;$j<count($positions);$j++)if($positions[$j]['start']<=$positions[$j-1]['start']){$allFound=false;break;}}
     if($allFound){foreach($positions as $j=>$entry){$end=$positions[$j+1]['start']??min(strlen($plain),$entry['end']+1200);$segment=substr($plain,$entry['end'],max(0,$end-$entry['end']));$emails=email_candidates($segment);if(count($emails)===1)$pairs[]=['author'=>$entry['author'],'email'=>$emails[0]];}}
@@ -446,13 +446,16 @@ function article_email_result(array $emails,string $page): array {
 }
 function article_email(string $value,string $doi='',array $authors=[]) {
     global $ARTICLE_EMAIL_AUTHORS,$ARTICLE_EMAIL_CONTACTS;$ARTICLE_EMAIL_AUTHORS=$authors;$ARTICLE_EMAIL_CONTACTS=[];
-    $emails=$doi?preprint_fulltext_emails($doi):[];if($emails)return article_email_result($emails,$value);
-    $emails=plos_fulltext_emails($value,$doi);if($emails)return article_email_result($emails,$value);
-    $emails=$doi?open_fulltext_emails($doi):[];
-    if($emails)return article_email_result($emails,$value);
-    $emails=$doi?unpaywall_fulltext_emails($doi):[];if($emails)return article_email_result($emails,$value);
-    $emails=arxiv_html_emails($value,$doi);if($emails)return article_email_result($emails,$value);
-    $current=public_https_url($value);if(!$current)return ['email'=>'','page'=>$value,'message'=>'The article link could not be checked.'];
+    $emails=[];$lookups=[];
+    if($doi!=='')$lookups[]=static fn()=>preprint_fulltext_emails($doi);
+    $lookups[]=static fn()=>plos_fulltext_emails($value,$doi);
+    if($doi!=='')$lookups[]=static fn()=>open_fulltext_emails($doi);
+    if($doi!=='')$lookups[]=static fn()=>unpaywall_fulltext_emails($doi);
+    $lookups[]=static fn()=>arxiv_html_emails($value,$doi);
+    foreach($lookups as $lookup){try{$emails=array_merge($emails,$lookup());}catch(Throwable $ignored){}}
+    $emails=array_values(array_unique(array_map('strtolower',$emails)));
+    $current=public_https_url($value);
+    if(!$current)return $emails?article_email_result($emails,$value):['email'=>'','page'=>$value,'message'=>'The article link could not be checked.'];
     for($i=0;$i<5;$i++){
         $current=public_https_url($current);if(!$current)break;
         $location='';$ch=curl_init($current);
@@ -467,17 +470,18 @@ function article_email(string $value,string $doi='',array $authors=[]) {
         }
         if($source===false){$lastError='Could not open article page: '.$err;break;}
         if($status<200||$status>=300){$lastError='Article page returned HTTP '.$status.'.';break;}
-        remember_article_contacts((string)$source);$emails=email_candidates((string)$source);
-        if(!$emails){
-            $path=parse_url($current,PHP_URL_PATH)?:'';
-            if(preg_match('~^https://(?:www\.)?mdpi\.com(/[^?#]+)$~i',$current,$mdpi)&&substr($path,-4)!=='/xml'){
-                $xmlUrl='https://www.mdpi.com'.$mdpi[1].'/xml';
-                try{$xml=request_text($xmlUrl);}catch(Throwable $ignored){$xml='';}if(preg_match('/automated check to ensure you are not a robot|verify (?:that )you are not a robot|captcha challenge/i',$xml))return ['email'=>'','contacts'=>[],'page'=>$current,'error'=>'The publisher requires a verification check, so this article could not be checked automatically.'];remember_article_contacts($xml);$emails=email_candidates($xml);
-            }
+        remember_article_contacts((string)$source,$current);$emails=array_merge($emails,email_candidates((string)$source));
+        $path=parse_url($current,PHP_URL_PATH)?:'';
+        if(preg_match('~^https://(?:www\.)?mdpi\.com(/[^?#]+)$~i',$current,$mdpi)&&substr($path,-4)!=='/xml'){
+            $xmlUrl='https://www.mdpi.com'.$mdpi[1].'/xml';
+            try{$xml=request_text($xmlUrl);}catch(Throwable $ignored){$xml='';}
+            if(preg_match('/automated check to ensure you are not a robot|verify (?:that )you are not a robot|captcha challenge/i',$xml)&&!$emails)return ['email'=>'','contacts'=>[],'page'=>$current,'error'=>'The publisher requires a verification check, so this article could not be checked automatically.'];
+            remember_article_contacts($xml,$xmlUrl);$emails=array_merge($emails,email_candidates($xml));
         }
-        if($emails)return article_email_result($emails,$current);
         break;
     }
+    $emails=array_values(array_unique(array_map('strtolower',$emails)));
+    if($emails)return article_email_result($emails,$current);
     return ['email'=>'','contacts'=>[],'page'=>$current,'message'=>'No public author email was found in the article page or available open full text.'];
 }
 
